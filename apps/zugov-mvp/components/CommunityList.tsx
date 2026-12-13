@@ -4,13 +4,14 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { communities, type Community } from "@/lib/ag/client";
 import { Hint, Title } from "./ui";
-import { copy } from "@/lib/copy";
+import { useCopy } from "@/lib/i18n/client";
 
 /**
  * Communities come from the governance backend, which is the record of who
  * exists and who belongs where. This app never invents one.
  */
 export function CommunityList() {
+  const copy = useCopy();
   const [list, setList] = useState<Community[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -19,7 +20,7 @@ export function CommunityList() {
     communities
       .list()
       .then((data) => alive && setList(data.communities))
-      .catch((cause: unknown) => alive && setError(cause instanceof Error ? cause.message : copy.communityList.loadFailedGeneric));
+      .catch((cause: unknown) => alive && setError(cause instanceof Error ? cause.message : String(cause)));
     return () => {
       alive = false;
     };

@@ -14,17 +14,23 @@
     "migrate:decisions": "tsx scripts/migrate-decisions-to-postgres.ts"
   },
   "dependencies": {
+    "@mlc-ai/web-llm": "^0.2.89",
     "@tanstack/react-query": "^5.102.8",
+    "jose": "^6.3.1",
+    "mammoth": "^1.13.1",
     "next": "^15.5.25",
+    "nodemailer": "^10.6.7",
     "pg": "^8.23.0",
     "react": "19.1.0",
     "react-dom": "19.1.0",
+    "unpdf": "^3.1.0",
     "viem": "^2.56.0",
     "wagmi": "^2.19.5"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.13",
     "@types/node": "^22.10.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",

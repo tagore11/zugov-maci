@@ -3,85 +3,130 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useAccount, useSignMessage } from "wagmi";
 import { createSiweMessage } from "viem/siwe";
-import { scrollSepolia } from "viem/chains";
 import { auth, BackendError } from "./ag/client";
 import { getOrCreateLocalAccount } from "./localWallet";
+import { SIGN_IN_CHAIN_ID, SIWE_STATEMENT, WHO_COOKIE, type SignInMethod } from "./auth/siwe";
+import { useCopy } from "./i18n/client";
+
+export { SIWE_STATEMENT };
 
 /**
- * Sign-in with Ethereum, held in one place.
+ * Who is signed in, held in one place.
  *
  * One provider, mounted once, rather than a hook each call site instantiates.
  * Several components need to know who is signed in, and independent copies of
  * this state would each run their own nonce request, with a later one able to
  * overwrite an earlier nonce before its signature came back.
+ *
+ * There are four ways in and one kind of session. A browser wallet and the
+ * key kept in this browser sign the backend's message here on the page. Email
+ * and Google are verified on this app's server, which signs the same message
+ * with an account derived from the address (lib/auth/identity.ts). Either way
+ * the result is the backend's session cookie and an address, and nothing
+ * downstream can tell which door was used.
  */
 
 interface SessionValue {
   address: string | null;
-  method: "wallet" | "local" | null;
+  method: SignInMethod | null;
+  /** What to call the account on screen: the email it signed in with, when there is one. */
+  label: string | null;
   isSignedIn: boolean;
   isConnecting: boolean;
   isSigning: boolean;
   error: string | null;
   signIn: () => Promise<void>;
   signInWithoutWallet: () => Promise<void>;
+  /** Ask for a code. Resolves true when one was sent. */
+  requestEmailCode: (email: string) => Promise<boolean>;
+  submitEmailCode: (email: string, code: string) => Promise<boolean>;
+  setError: (message: string | null) => void;
   signOut: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
-const STORAGE_KEY = "zugov.session.address";
-const METHOD_STORAGE_KEY = "zugov.session.method";
 
-/**
- * The sentence the wallet shows while asking for a signature. ASCII only.
- *
- * EIP-4361 restricts the statement to reserved and unreserved characters, which
- * excludes any accented letter. A statement with one made the backend's parser
- * reject the message outright with "Invalid SIWE message format", and a wallet
- * that cannot parse a sign-in message stops rendering its recognisable sign-in
- * screen and falls back to showing raw text, which is exactly the wrong thing
- * to show someone at the moment they are asked to sign.
- *
- * The longer explanation belongs on our own page, next to the button, where we
- * control the typography and can word it properly. See WalletBar.
- */
-export const SIWE_STATEMENT = "Sign in to ZuGov. This is not a transaction and costs no gas.";
+interface Who {
+  method: SignInMethod;
+  label: string;
+}
+
+function readWho(): Who | null {
+  const entry = document.cookie.split("; ").find((part) => part.startsWith(`${WHO_COOKIE}=`));
+  if (!entry) return null;
+  try {
+    const parsed = JSON.parse(decodeURIComponent(entry.slice(WHO_COOKIE.length + 1))) as Partial<Who>;
+    return parsed.method ? { method: parsed.method, label: parsed.label ?? "" } : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeWho(who: Who | null): void {
+  document.cookie = who
+    ? `${WHO_COOKIE}=${encodeURIComponent(JSON.stringify(who))}; path=/; max-age=86400; samesite=lax`
+    : `${WHO_COOKIE}=; path=/; max-age=0; samesite=lax`;
+}
+
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify(body),
+  });
+  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
+  if (!response.ok) throw new BackendError(response.status, data.error ?? `Request failed (${response.status})`);
+  return data;
+}
 
 export function SessionProvider({ children }: { children: ReactNode }) {
+  const copy = useCopy();
   const { address, chainId, isConnecting } = useAccount();
   const { signMessageAsync } = useSignMessage();
 
   const [signedInAddress, setSignedInAddress] = useState<string | null>(null);
-  const [method, setMethod] = useState<"wallet" | "local" | null>(null);
+  const [who, setWho] = useState<Who | null>(null);
   const [isSigning, setIsSigning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The session cookie is the authority and the page cannot read it, so ask
+  // the server once who this browser is. This is also what picks up a session
+  // the Google redirect just set.
   useEffect(() => {
-    try {
-      setSignedInAddress(window.sessionStorage.getItem(STORAGE_KEY));
-      setMethod(window.sessionStorage.getItem(METHOD_STORAGE_KEY) as "wallet" | "local" | null);
-    } catch {
-      // Private browsing can refuse session storage. The session cookie is the
-      // real authority; this only avoids re-prompting on a refresh.
-    }
+    let alive = true;
+    fetch("/api/auth/session", { credentials: "same-origin" })
+      .then((response) => response.json())
+      .then((data: { address: string | null }) => {
+        if (!alive) return;
+        setSignedInAddress(data.address);
+        setWho(data.address ? readWho() : null);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
   }, []);
 
   // A wallet switched to another account is no longer the account that signed.
   useEffect(() => {
-    if (!signedInAddress) return;
+    if (!signedInAddress || who?.method !== "wallet") return;
     if (address && address.toLowerCase() !== signedInAddress.toLowerCase()) {
       setSignedInAddress(null);
-      try {
-        window.sessionStorage.removeItem(STORAGE_KEY);
-      } catch {
-        /* see above */
-      }
+      setWho(null);
+      writeWho(null);
     }
-  }, [address, signedInAddress]);
+  }, [address, signedInAddress, who]);
+
+  const enter = useCallback((signedAddress: string, next: Who) => {
+    setSignedInAddress(signedAddress);
+    setWho(next);
+    writeWho(next);
+  }, []);
 
   const signIn = useCallback(async () => {
     if (!address || !chainId) {
-      setError("Connect your wallet first.");
+      setError(copy.wallet.connectFirst);
       return;
     }
     setIsSigning(true);
@@ -99,26 +144,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       });
       const signature = await signMessageAsync({ message });
       const verified = await auth.verify(message, signature);
-      setSignedInAddress(verified.address);
-      setMethod("wallet");
-      try {
-        window.sessionStorage.setItem(STORAGE_KEY, verified.address);
-        window.sessionStorage.setItem(METHOD_STORAGE_KEY, "wallet");
-      } catch {
-        /* see above */
-      }
+      enter(verified.address, { method: "wallet", label: "" });
     } catch (cause) {
       setError(
         cause instanceof BackendError
           ? cause.message
           : cause instanceof Error && cause.message.includes("User rejected")
-            ? "You declined the signature."
-            : "Sign-in could not be completed.",
+            ? copy.wallet.declined
+            : copy.wallet.failed,
       );
     } finally {
       setIsSigning(false);
     }
-  }, [address, chainId, signMessageAsync]);
+  }, [address, chainId, signMessageAsync, enter, copy]);
 
   // No wallet extension needed. A key lives only in this browser's localStorage (see
   // localWallet.ts) and signs the same SIWE message a real wallet would, so the backend
@@ -132,7 +170,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const { nonce } = await auth.nonce();
       const message = createSiweMessage({
         address: account.address,
-        chainId: scrollSepolia.id,
+        chainId: SIGN_IN_CHAIN_ID,
         domain: window.location.host,
         nonce,
         uri: window.location.origin,
@@ -141,49 +179,89 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       });
       const signature = await account.signMessage({ message });
       const verified = await auth.verify(message, signature);
-      setSignedInAddress(verified.address);
-      setMethod("local");
-      try {
-        window.sessionStorage.setItem(STORAGE_KEY, verified.address);
-        window.sessionStorage.setItem(METHOD_STORAGE_KEY, "local");
-      } catch {
-        /* see above */
-      }
+      enter(verified.address, { method: "local", label: "" });
     } catch (cause) {
-      setError(cause instanceof BackendError ? cause.message : "Sign-in could not be completed.");
+      setError(cause instanceof BackendError ? cause.message : copy.wallet.failed);
     } finally {
       setIsSigning(false);
     }
-  }, []);
+  }, [enter, copy]);
+
+  const requestEmailCode = useCallback(
+    async (email: string) => {
+      setIsSigning(true);
+      setError(null);
+      try {
+        await postJson("/api/auth/email/start", { email });
+        return true;
+      } catch (cause) {
+        setError(cause instanceof BackendError ? cause.message : copy.auth.mailFailed);
+        return false;
+      } finally {
+        setIsSigning(false);
+      }
+    },
+    [copy],
+  );
+
+  const submitEmailCode = useCallback(
+    async (email: string, code: string) => {
+      setIsSigning(true);
+      setError(null);
+      try {
+        const verified = await postJson<{ address: string }>("/api/auth/email/verify", { email, code });
+        // The server set both cookies on that response. Mirror them into state.
+        setSignedInAddress(verified.address);
+        setWho(readWho() ?? { method: "email", label: email.trim().toLowerCase() });
+        return true;
+      } catch (cause) {
+        setError(cause instanceof BackendError ? cause.message : copy.wallet.failed);
+        return false;
+      } finally {
+        setIsSigning(false);
+      }
+    },
+    [copy],
+  );
 
   const signOut = useCallback(async () => {
     try {
       await auth.logout();
     } finally {
       setSignedInAddress(null);
-      setMethod(null);
-      try {
-        window.sessionStorage.removeItem(STORAGE_KEY);
-        window.sessionStorage.removeItem(METHOD_STORAGE_KEY);
-      } catch {
-        /* see above */
-      }
+      setWho(null);
+      writeWho(null);
     }
   }, []);
 
   const value = useMemo<SessionValue>(
     () => ({
       address: signedInAddress,
-      method,
+      method: who?.method ?? null,
+      label: who?.label || null,
       isSignedIn: signedInAddress !== null,
       isConnecting,
       isSigning,
       error,
       signIn,
       signInWithoutWallet,
+      requestEmailCode,
+      submitEmailCode,
+      setError,
       signOut,
     }),
-    [signedInAddress, method, isConnecting, isSigning, error, signIn, signInWithoutWallet, signOut],
+    [
+      signedInAddress,
+      who,
+      isConnecting,
+      isSigning,
+      error,
+      signIn,
+      signInWithoutWallet,
+      requestEmailCode,
+      submitEmailCode,
+      signOut,
+    ],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

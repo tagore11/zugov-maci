@@ -2,12 +2,20 @@ import { createHash } from "node:crypto";
 import { EPISTEMIC_QUESTIONS } from "../core/types";
 import type { EpistemicQuestionKey, GroundingReport, Id } from "../core/types";
 import { MODEL_NAME, ModelUnavailableError, completeJson } from "./provider";
-import { enLanguagePack, type LanguagePack } from "./lang/en";
-import { AUDIT_QUESTION_PROMPTS, auditContextBlock, auditQuestionSystemPrompt } from "./lang/en-prompts";
-import { copy } from "../copy";
+import { detectTextLocale, type Locale } from "../i18n/locale";
+import { languageFor, type LanguagePack } from "./lang";
+import { copyFor } from "../copy";
 
-/** The one line that changes when this app speaks a second language. */
-const LANG: LanguagePack = enLanguagePack;
+/**
+ * Two languages are in play in every call here and they are not the same
+ * thing. The text's language decides how it is taken apart (stems, sentence
+ * ends, trigger words). The reader's language decides what the engine writes
+ * back. A Turkish reader of an English proposal gets English sentences quoted
+ * from the proposal and Turkish sentences from the engine.
+ */
+function textLanguage(input: { title: string; body: string }): LanguagePack {
+  return languageFor(detectTextLocale(`${input.title}\n${input.body}`)).lang;
+}
 
 /**
  * The Grounding Engine.
@@ -52,17 +60,18 @@ export interface GroundingInput {
  * own words into stances, and the six-question audit below, which a reader opens
  * knowing a machine wrote it.
  */
-export async function groundProposal(input: GroundingInput): Promise<GroundingReport> {
+export async function groundProposal(input: GroundingInput, reader: Locale = "en"): Promise<GroundingReport> {
   const tradeoffs: Record<Id, string> = {};
   const silent: string[] = [];
+  const lang = textLanguage(input);
 
   for (const option of input.options) {
-    const said = sentencesAbout(option.label, input.body);
+    const said = sentencesAbout(lang, option.label, input.body);
     if (said.length > 0) tradeoffs[option.id] = said.join(" ");
     else silent.push(option.label);
   }
 
-  const gc = LANG.groundingCopy;
+  const gc = languageFor(reader).lang.groundingCopy;
   const crux =
     silent.length === 0
       ? gc.cruxAllCovered
@@ -79,13 +88,13 @@ export async function groundProposal(input: GroundingInput): Promise<GroundingRe
  * Matched on stems, so "kitchen" and "kitchens" match the same needle without
  * needing a real stemmer.
  */
-function sentencesAbout(label: string, body: string): string[] {
-  const stems = LANG.stemWords(label);
+function sentencesAbout(lang: LanguagePack, label: string, body: string): string[] {
+  const stems = lang.stemWords(label);
   if (stems.length === 0) return [];
 
-  return LANG.splitSentences(body)
+  return lang.splitSentences(body)
     .filter((sentence) => {
-      const lower = LANG.toLocaleLower(sentence);
+      const lower = lang.toLocaleLower(sentence);
       return stems.some((stem) => lower.includes(stem));
     })
     .slice(0, 2);
@@ -104,8 +113,9 @@ function sentencesAbout(label: string, body: string): string[] {
  * why a question was asked.
  */
 export function questionsFor(input: GroundingInput): EpistemicQuestionKey[] {
-  const text = LANG.toLocaleLower(`${input.title} ${input.body}`);
-  const triggers = LANG.questionTriggerVocabulary;
+  const lang = textLanguage(input);
+  const text = lang.toLocaleLower(`${input.title} ${input.body}`);
+  const triggers = lang.questionTriggerVocabulary;
   const mentions = (words: readonly string[]) => new RegExp(`(${words.join("|")})`).test(text);
 
   // These two hold for any proposal: something has to be true for it to work,
@@ -141,7 +151,16 @@ export function questionsFor(input: GroundingInput): EpistemicQuestionKey[] {
 /**
  * The six-question audit, run only when someone opens it.
  */
-export async function auditProposal(input: GroundingInput, base: GroundingReport): Promise<GroundingReport> {
+export async function auditProposal(
+  input: GroundingInput,
+  base: GroundingReport,
+  reader: Locale = "en",
+): Promise<GroundingReport> {
+  // The instructions go out in the reader's language, because that is the
+  // language the observations have to come back in.
+  const { lang: readerLang, prompts } = languageFor(reader);
+  const { AUDIT_QUESTION_PROMPTS, auditContextBlock, auditQuestionSystemPrompt } = prompts;
+  const copy = copyFor(reader);
   const context = auditContextBlock(input);
   const asked = questionsFor(input);
   const raw: RawGrounding = {};
@@ -162,12 +181,12 @@ export async function auditProposal(input: GroundingInput, base: GroundingReport
     }
   }
 
-  const fallback = heuristicGrounding(input);
+  const fallback = heuristicGrounding(input, reader);
   const source = auditContextBlock(input);
   const exampleLines = new Set(
     Object.values(AUDIT_QUESTION_PROMPTS)
       .flatMap((spec) => spec.example)
-      .map(normalise),
+      .map((line) => normalise(readerLang, line)),
   );
 
   const sections = Object.fromEntries(
@@ -177,8 +196,8 @@ export async function auditProposal(input: GroundingInput, base: GroundingReport
         question: copy.grounding.auditQuestions[key],
         observations:
           failures === asked.length
-            ? cleanObservations(fallback[key], source, exampleLines)
-            : cleanObservations(raw[key], source, exampleLines),
+            ? cleanObservations(readerLang, fallback[key], source, exampleLines)
+            : cleanObservations(readerLang, raw[key], source, exampleLines),
       },
     ]),
   ) as Partial<Record<EpistemicQuestionKey, { question: string; observations: string[] }>>;
@@ -188,7 +207,11 @@ export async function auditProposal(input: GroundingInput, base: GroundingReport
     tradeoffs: base.tradeoffs,
     sections,
     producedBy:
-      failures === 0 ? base.producedBy : LANG.groundingCopy.producedByAuditIncomplete(base.producedBy, failures),
+      failures === 0
+        ? `local:${MODEL_NAME}`
+        : failures === asked.length
+          ? base.producedBy
+          : readerLang.groundingCopy.producedByAuditIncomplete(`local:${MODEL_NAME}`, failures),
   });
 }
 
@@ -215,21 +238,6 @@ function assemble(
   };
 }
 
-/** Without a model, name the choice from the option labels rather than guess at it. */
-function heuristicCrux(input: GroundingInput): string {
-  return LANG.groundingCopy.cruxChoiceBetween(input.options.map((option) => option.label));
-}
-
-/** The engine may say a figure is missing. It may not supply one. */
-function groundedInSource(line: string, source: string): boolean {
-  const digits = source.replace(/[.,\s]/g, "");
-  for (const match of line.match(/\d[\d.,]*/g) ?? []) {
-    const value = match.replace(/[.,]/g, "");
-    if (value.length > 0 && !digits.includes(value)) return false;
-  }
-  return true;
-}
-
 interface RawGrounding {
   summary?: string;
   keywords?: string[];
@@ -242,16 +250,16 @@ interface RawGrounding {
 }
 
 /** Deterministic report used when no model is installed. Honest about being thin. */
-export function heuristicGrounding(input: GroundingInput): RawGrounding {
+export function heuristicGrounding(input: GroundingInput, reader: Locale = "en"): RawGrounding {
   const sentences = input.body
     .replace(/\s+/g, " ")
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
     .filter((s) => s.length > 20);
 
-  const keywords = extractKeywords(`${input.title} ${input.body}`);
+  const keywords = extractKeywords(textLanguage(input), `${input.title} ${input.body}`);
   const claim = sentences[0] ?? input.title;
-  const gc = LANG.groundingCopy;
+  const gc = languageFor(reader).lang.groundingCopy;
 
   return {
     summary: gc.heuristicSummary(sentences.length, input.options.length),
@@ -287,10 +295,15 @@ function cleanList(value: unknown): string[] {
  *     supply one. Any observation carrying a number absent from the proposal is
  *     dropped, because a fabricated cost is worse than a missing section.
  */
-function cleanObservations(value: unknown, source: string, exampleLines: Set<string>): string[] {
+function cleanObservations(
+  lang: LanguagePack,
+  value: unknown,
+  source: string,
+  exampleLines: Set<string>,
+): string[] {
   return cleanList(value)
     .filter((observation) => observation.split(/\s+/).length >= 4)
-    .filter((observation) => !exampleLines.has(normalise(observation)))
+    .filter((observation) => !exampleLines.has(normalise(lang, observation)))
     .filter((observation) => numbersAreGrounded(observation, source));
 }
 
@@ -303,18 +316,18 @@ function numbersAreGrounded(observation: string, source: string): boolean {
   return true;
 }
 
-function normalise(text: string): string {
-  return LANG.toLocaleLower(text).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+function normalise(lang: LanguagePack, text: string): string {
+  return lang.toLocaleLower(text).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 function truncate(text: string, limit = 140): string {
   return text.length <= limit ? text : `${text.slice(0, limit - 1)}…`;
 }
 
-function extractKeywords(text: string): string[] {
+function extractKeywords(lang: LanguagePack, text: string): string[] {
   const counts = new Map<string, number>();
-  for (const word of text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []) {
-    if (LANG.stopwords.has(word)) continue;
+  for (const word of lang.toLocaleLower(text).match(/[\p{L}\p{N}]{4,}/gu) ?? []) {
+    if (lang.stopwords.has(word)) continue;
     counts.set(word, (counts.get(word) ?? 0) + 1);
   }
   return [...counts.entries()]

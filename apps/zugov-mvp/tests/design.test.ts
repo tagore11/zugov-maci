@@ -97,19 +97,71 @@ describe("design rules", () => {
   });
 
   /**
-   * The app was translated to English on 2026-09-13. This catches the
-   * translation eroding one file at a time by flagging any Turkish diacritic
-   * in application source (.ts/.tsx/Modelfile; .md is left out because
-   * DEVAM.md and this app's own README.md are dated dev journals, kept in the
-   * language they were written in on purpose). It is a diacritic scan, not a
-   * language classifier: a reintroduced Turkish sentence built entirely from
-   * unaccented words (e.g. "bir", "ve", "en") would not be caught here.
+   * The app speaks Turkish and English. Turkish lives in the files written to
+   * hold it and nowhere else, so a component cannot quietly grow a hardcoded
+   * string that the other language never sees. It is a diacritic scan, not a
+   * language classifier: a Turkish sentence built entirely from unaccented
+   * words would not be caught here.
    */
-  it("carries no Turkish diacritic in application source", () => {
+  it("keeps Turkish text inside the files meant to hold it", () => {
+    const allowed = new Set([
+      "lib/copy/tr.ts",
+      "lib/core/mechanisms/text.ts",
+      "lib/llm/lang/tr.ts",
+      "lib/llm/lang/tr-prompts.ts",
+      // Marker words and letters used to tell the two languages apart.
+      "lib/i18n/locale.ts",
+      "lib/llm/summary-core.ts",
+      // Each language's own name for itself, on the language switch.
+      "components/SiteChrome.tsx",
+    ]);
     const offenders = CODE.filter(
-      (file) => /\.(ts|tsx|Modelfile)$/.test(file.path) && /[çğıöşüÇĞİÖŞÜ]/.test(file.text),
+      (file) =>
+        /\.(ts|tsx|Modelfile)$/.test(file.path) && !allowed.has(file.path) && /[çğıöşüÇĞİÖŞÜ]/.test(file.text),
     ).map((f) => f.path);
     expect(offenders).toEqual([]);
+  });
+
+  /**
+   * Turkish copy rules from the turkce-humanizer standard (DESIGN-RULES.md,
+   * section 5), applied to every string that carries Turkish text and is shown
+   * to a person. These three are the clearest signatures of English syntax
+   * forced onto Turkish. Model prompts are left out: they are instructions to
+   * a machine, and they list the very words the rules ban.
+   */
+  describe("Turkish copy", () => {
+    const sources = CODE.filter((file) => ["lib/copy/tr.ts", "lib/core/mechanisms/text.ts", "lib/llm/lang/tr.ts"].includes(file.path));
+    const turkishStrings = sources.flatMap((file) =>
+      [...(file.text.match(/"[^"\n]{12,}"/g) ?? []), ...(file.text.match(/`[^`\n]{12,}`/g) ?? [])]
+        .map((literal) => literal.slice(1, -1))
+        .filter((text) => /[çğıöşüÇĞİÖŞÜ]/.test(text))
+        // Word lists for matching, not sentences.
+        .filter((text) => !/^[\p{L} ]+$/u.test(text) || text.split(" ").length < 12)
+        .map((text) => ({ path: file.path, text })),
+    );
+
+    it("finds Turkish copy to check", () => {
+      expect(turkishStrings.length).toBeGreaterThan(100);
+    });
+
+    it("puts no comma before an adversative conjunction", () => {
+      const offenders = turkishStrings
+        .filter((s) => /,\s+(ama|ancak|fakat|lakin)\s/.test(s.text))
+        .map((s) => `${s.path}: ${s.text}`);
+      expect(offenders).toEqual([]);
+    });
+
+    it("uses no semicolon", () => {
+      const offenders = turkishStrings.filter((s) => s.text.includes(";")).map((s) => `${s.path}: ${s.text}`);
+      expect(offenders).toEqual([]);
+    });
+
+    it("does not use the \"not X, but Y\" construction", () => {
+      const offenders = turkishStrings
+        .filter((s) => /\sdeğil,\s/.test(s.text))
+        .map((s) => `${s.path}: ${s.text}`);
+      expect(offenders).toEqual([]);
+    });
   });
 });
 

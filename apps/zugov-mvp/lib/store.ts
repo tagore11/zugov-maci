@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { pool, ensureSchema } from "./db";
 import type { GroundingReport, Id, MechanismId, Option, PreferenceVector } from "./core/types";
+import type { Locale } from "./i18n/locale";
+import type { Passage } from "./llm/passages";
+import type { SummaryPoint } from "./llm/summary-core";
 
 /**
  * Postgres-backed store, same shape as the file-backed one it replaced.
@@ -22,7 +25,12 @@ export interface Decision {
   mechanismId: MechanismId;
   createdAt: string;
   closesAt: string | null;
-  grounding: GroundingReport | null;
+  /**
+   * One report per reader language. The engine writes in the language of
+   * whoever asked, and two readers in two languages must not keep overwriting
+   * each other's report.
+   */
+  grounding: Partial<Record<Locale, GroundingReport>>;
   preferences: PreferenceVector[];
   /**
    * Per-decision salt for the receipt's voter hashes. Generated when the
@@ -41,9 +49,15 @@ interface Row {
   mechanism_id: MechanismId;
   created_at: string;
   closes_at: string | null;
-  grounding: GroundingReport | null;
+  grounding: GroundingReport | Partial<Record<Locale, GroundingReport>> | null;
   preferences: PreferenceVector[];
   salt: string;
+}
+
+/** Rows written before the app spoke two languages hold a bare English report. */
+function groundingByLocale(stored: Row["grounding"]): Partial<Record<Locale, GroundingReport>> {
+  if (!stored) return {};
+  return "digest" in stored ? { en: stored as GroundingReport } : (stored as Partial<Record<Locale, GroundingReport>>);
 }
 
 function fromRow(row: Row): Decision {
@@ -56,7 +70,7 @@ function fromRow(row: Row): Decision {
     mechanismId: row.mechanism_id,
     createdAt: row.created_at,
     closesAt: row.closes_at,
-    grounding: row.grounding,
+    grounding: groundingByLocale(row.grounding),
     preferences: row.preferences,
     salt: row.salt,
   };
@@ -105,7 +119,7 @@ export async function saveDecision(decision: Decision): Promise<Decision> {
       decision.mechanismId,
       decision.createdAt,
       decision.closesAt,
-      decision.grounding ? JSON.stringify(decision.grounding) : null,
+      JSON.stringify(decision.grounding),
       JSON.stringify(decision.preferences),
       decision.salt,
     ],
@@ -113,13 +127,151 @@ export async function saveDecision(decision: Decision): Promise<Decision> {
   return decision;
 }
 
+/**
+ * Record one person's preference.
+ *
+ * Done under a row lock, inside one transaction. The earlier version read the
+ * whole decision, changed it in memory and wrote the whole row back, so two
+ * people confirming in the same second could each overwrite the other, and a
+ * slow model call that had read the row minutes earlier would erase every vote
+ * cast since when it saved its report.
+ */
 export async function upsertPreference(decisionId: Id, vector: PreferenceVector): Promise<Decision> {
-  const decision = await getDecision(decisionId);
-  if (!decision) throw new Error(`Decision not found: ${decisionId}`);
-  const index = decision.preferences.findIndex((p) => p.subjectId === vector.subjectId);
-  if (index >= 0) decision.preferences[index] = vector;
-  else decision.preferences.push(vector);
-  return saveDecision(decision);
+  await ensureSchema();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query<Row>("SELECT * FROM mvp_decisions WHERE id = $1 FOR UPDATE", [decisionId]);
+    if (!rows[0]) throw new Error(`Decision not found: ${decisionId}`);
+    const preferences = rows[0].preferences;
+    const index = preferences.findIndex((p) => p.subjectId.toLowerCase() === vector.subjectId.toLowerCase());
+    if (index >= 0) preferences[index] = vector;
+    else preferences.push(vector);
+    await client.query("UPDATE mvp_decisions SET preferences = $2 WHERE id = $1", [
+      decisionId,
+      JSON.stringify(preferences),
+    ]);
+    await client.query("COMMIT");
+    return fromRow({ ...rows[0], preferences });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** Writes one language's report and touches nothing else on the row. */
+export async function saveGrounding(decisionId: Id, locale: Locale, report: GroundingReport): Promise<void> {
+  await ensureSchema();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query<Row>("SELECT * FROM mvp_decisions WHERE id = $1 FOR UPDATE", [decisionId]);
+    if (rows[0]) {
+      const grounding = { ...groundingByLocale(rows[0].grounding), [locale]: report };
+      await client.query("UPDATE mvp_decisions SET grounding = $2 WHERE id = $1", [
+        decisionId,
+        JSON.stringify(grounding),
+      ]);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** A file attached to a decision, already read into numbered passages. */
+export interface StoredDocument {
+  id: Id;
+  decisionId: Id;
+  name: string;
+  chars: number;
+  passages: Passage[];
+  createdAt: string;
+}
+
+export const MAX_DOCUMENTS_PER_DECISION = 8;
+
+export async function listDocuments(decisionId: Id): Promise<StoredDocument[]> {
+  await ensureSchema();
+  const { rows } = await pool.query<{
+    id: string;
+    decision_id: string;
+    name: string;
+    chars: number;
+    passages: Passage[];
+    created_at: string;
+  }>("SELECT * FROM mvp_documents WHERE decision_id = $1 ORDER BY created_at ASC", [decisionId]);
+  return rows.map((row) => ({
+    id: row.id,
+    decisionId: row.decision_id,
+    name: row.name,
+    chars: row.chars,
+    passages: row.passages,
+    createdAt: row.created_at,
+  }));
+}
+
+export async function addDocument(document: StoredDocument): Promise<void> {
+  await ensureSchema();
+  await pool.query(
+    "INSERT INTO mvp_documents (id, decision_id, name, chars, passages, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
+    [
+      document.id,
+      document.decisionId,
+      document.name,
+      document.chars,
+      JSON.stringify(document.passages),
+      document.createdAt,
+    ],
+  );
+}
+
+/** One part of one document, summarised once per reader language and kept. */
+export interface StoredSummaryPart {
+  part: number;
+  producedBy: string;
+  points: SummaryPoint[];
+  dropped: number;
+}
+
+export async function listSummaryParts(decisionId: Id, documentId: Id, locale: Locale): Promise<StoredSummaryPart[]> {
+  await ensureSchema();
+  const { rows } = await pool.query<{ part: number; produced_by: string; points: SummaryPoint[]; dropped: number }>(
+    `SELECT part, produced_by, points, dropped FROM mvp_summary_parts
+     WHERE decision_id = $1 AND document_id = $2 AND locale = $3 ORDER BY part ASC`,
+    [decisionId, documentId, locale],
+  );
+  return rows.map((row) => ({ part: row.part, producedBy: row.produced_by, points: row.points, dropped: row.dropped }));
+}
+
+export async function saveSummaryPart(
+  decisionId: Id,
+  documentId: Id,
+  locale: Locale,
+  entry: StoredSummaryPart,
+): Promise<void> {
+  await ensureSchema();
+  await pool.query(
+    `INSERT INTO mvp_summary_parts (decision_id, document_id, locale, part, produced_by, points, dropped, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (decision_id, document_id, locale, part) DO UPDATE SET
+       produced_by = EXCLUDED.produced_by, points = EXCLUDED.points, dropped = EXCLUDED.dropped`,
+    [
+      decisionId,
+      documentId,
+      locale,
+      entry.part,
+      entry.producedBy,
+      JSON.stringify(entry.points),
+      entry.dropped,
+      new Date().toISOString(),
+    ],
+  );
 }
 
 export function newId(prefix: string): Id {

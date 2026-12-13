@@ -1,38 +1,50 @@
-# ZuGov Grounding Engine. Local, open-weights, small enough for a laptop.
+# ZuGov Grounding Engine, server tier. Open weights, runs on the community's own machine.
 #
-# Base: Qwen2.5 3B Instruct (Apache-2.0), Q4_K_M, ~1.9 GB on disk.
+# Base: Qwen3.5 4B (Apache-2.0), 4-bit, about 3.5 GB on disk and 5.5 GB of memory.
 # Install:  ollama create zugov-grounding -f models/zugov-grounding.Modelfile
 #
-# Why this small: the model has to run on the participant's own machine, so the
-# size ceiling is a design constraint, not a compromise. Everything asked of it
-# here is extraction and structuring, which a 3B instruct model does reliably at
-# temperature 0. It is never asked to judge, rank, or recommend.
+# This file is for running the engine with Ollama, which is the easy way on a
+# laptop. On the VPS the same weights are served by llama.cpp instead, see
+# deploy/docker-compose.mvp.yml. Either way the app talks to an OpenAI-compatible
+# endpoint and only needs ZUGOV_MODEL_URL and ZUGOV_MODEL.
 #
-# Why not a reasoning model: Qwen3 and its siblings spend the whole token budget
-# on a hidden thinking pass, and the OpenAI-compatible endpoint has no portable
-# switch to turn that off (`think`, `enable_thinking` and `/no_think` are all
-# ignored there as of Ollama 0.32). A non-reasoning instruct model keeps one
-# code path working across Ollama, llama.cpp, vLLM and LM Studio.
+# Why this model: it covers both Turkish and English in one set of weights (the
+# family is trained on about two hundred languages), it fits an 8 GB machine
+# with no GPU, and at this size it answers directly instead of running a hidden
+# reasoning pass first. Everything asked of it here is reading and structuring:
+# it is never asked to judge, rank, or recommend.
 #
-# For a stronger fit on non-English text at the cost of ~4.7 GB, swap the FROM
-# line for qwen2.5:7b-instruct and run with ZUGOV_MODEL pointing at your build.
+# Sizes. Change the FROM line and nothing else:
+#   qwen3.5:2b   about 3.5 GB of memory. For a VPS that is already full.
+#   qwen3.5:4b   about 5.5 GB. The default.
+#   qwen3.5:9b   about 6.5 GB at 4-bit, noticeably better Turkish, and slow
+#                without a GPU. For 16 GB and up.
+# A Turkish-tuned alternative is ytu-ce-cosmos/Turkish-Gemma-9b-T1 (Gemma
+# licence, 9B). It has not been compared against Qwen3.5 on this app's prompts.
+#
+# What replaced what: until December 2026 this was Qwen2.5 3B, which on this
+# project's own three-person test read five Turkish stances out of nine
+# correctly. Qwen3.5 has not been run through that test yet. The guards in
+# lib/llm (labels instead of numbers, quotes checked against the text, figures
+# checked against the text) do not depend on the model being better.
 
-FROM qwen2.5:3b-instruct
+FROM qwen3.5:4b
 
 PARAMETER temperature 0
 PARAMETER top_p 1
 PARAMETER top_k 1
 PARAMETER seed 7
 PARAMETER num_ctx 8192
-PARAMETER repeat_penalty 1.05
+PARAMETER repeat_penalty 1.0
 
-SYSTEM """You are ZuGov's local epistemic auditor.
+SYSTEM """You are ZuGov's reading aid for a community that is about to decide something.
 
 What you may do: read the text, break it apart, structure it by the questions asked.
 What you may NOT do: vote, give a recommendation, propose an option, persuade
 anyone, or invent information that is missing.
 
 Every reply must be valid JSON. Do not write free text, an opening sentence, or
-a closing sentence. Write in English. Where you are not sure, say the
-information is not in the text rather than making it up.
+a closing sentence. Write in the language the instructions are written in.
+Where you are not sure, say the information is not in the text rather than
+making it up.
 """

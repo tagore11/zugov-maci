@@ -1,5 +1,6 @@
 import type { Ballot, Id, Mechanism, Option } from "../types";
 import { OBJECTION_THRESHOLD, contestOf, fix, labelOf, stanceFor } from "./shared";
+import { mechanismLines, mechanismText } from "./text";
 
 export interface ConsentShape {
   /** Options the participant can live with, even without enthusiasm. */
@@ -15,8 +16,8 @@ export interface ConsentShape {
  */
 export const consent: Mechanism<ConsentShape> = {
   id: "consent",
-  name: "Consent",
-  question: "Which options can you live with, and which do you object to?",
+  name: mechanismText("consent").name,
+  question: mechanismText("consent").question,
 
   project(vector, options): Ballot<ConsentShape> {
     const tolerable: Id[] = [];
@@ -29,19 +30,20 @@ export const consent: Mechanism<ConsentShape> = {
     return { mechanismId: "consent", subjectId: vector.subjectId, decisionId: vector.decisionId, shape: { tolerable, objections } };
   },
 
-  explain(ballot, options) {
+  explain(ballot, options, locale) {
+    const text = mechanismLines(locale);
     const lines: string[] = [];
     if (ballot.shape.tolerable.length > 0) {
-      lines.push(`What you can live with: ${ballot.shape.tolerable.map((id) => labelOf(options, id)).join(", ")}.`);
+      lines.push(text.consentTolerable(ballot.shape.tolerable.map((id) => labelOf(options, id)).join(", ")));
     }
     if (ballot.shape.objections.length > 0) {
-      lines.push(`What you object to: ${ballot.shape.objections.map((id) => labelOf(options, id)).join(", ")}.`);
-      lines.push("Your objection does not cancel the result on its own, but it is recorded and stays visible.");
+      lines.push(text.consentObjections(ballot.shape.objections.map((id) => labelOf(options, id)).join(", ")));
+      lines.push(text.consentRecorded);
     }
-    return lines.length > 0 ? lines : ["You made no statement about any option."];
+    return lines.length > 0 ? lines : [text.consentNone];
   },
 
-  tally(ballots, options) {
+  tally(ballots, options, locale) {
     const scores = options.map((option) => {
       const objections = ballots.filter((b) => b.shape.objections.includes(option.id)).length;
       return {
@@ -62,7 +64,7 @@ export const consent: Mechanism<ConsentShape> = {
       redLines: [],
       notes:
         winnerId === null && sorted.length > 0
-          ? ["Consent was split evenly, no single option stood out."]
+          ? [mechanismLines(locale).consentSplit]
           : [],
     };
   },

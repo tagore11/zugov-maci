@@ -1,0 +1,70 @@
+# Adds the ZuGov app and its model to the stack in the repository's
+# deploy/docker-compose.yml, which already runs Postgres and the governance
+# backend. Run both files together, from the repository root:
+#
+#   docker compose --env-file deploy/.env \
+#     -f deploy/docker-compose.yml \
+#     -f apps/zugov-mvp/deploy/docker-compose.mvp.yml \
+#     up -d --build mvp model
+#
+# The app and the backend share one database on purpose: the backend keeps
+# sessions and memberships there, and the app reads the session from it.
+services:
+  mvp:
+    build:
+      context: ../apps/zugov-mvp
+      args:
+        ZUGOV_API_URL: http://backend:3001
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/zugov
+      ZUGOV_API_URL: http://backend:3001
+      ZUGOV_PUBLIC_ORIGIN: ${ZUGOV_PUBLIC_ORIGIN:-https://zugov.xyz}
+      ZUGOV_IDENTITY_SECRET: ${ZUGOV_IDENTITY_SECRET}
+      ZUGOV_MODEL_URL: http://model:8080/v1
+      ZUGOV_MODEL: zugov-grounding
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-ZuGov <no-reply@zugov.xyz>}
+    # Bound to localhost only. The host's nginx terminates TLS and proxies to it,
+    # see nginx-zugov-xyz.conf next to this file.
+    ports:
+      - "127.0.0.1:3400:3400"
+
+  model:
+    # llama.cpp's own server image. It downloads the weights from Hugging Face
+    # on first start (about 3.5 GB for the default) and keeps them in the volume.
+    image: ghcr.io/ggml-org/llama.cpp:server
+    restart: unless-stopped
+    command:
+      - -hf
+      - ${ZUGOV_MODEL_REPO:-unsloth/Qwen3.5-4B-GGUF:Q4_K_M}
+      - --alias
+      - zugov-grounding
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - "8192"
+      # One request at a time. The app queues on its side as well.
+      - --parallel
+      - "1"
+      - --chat-template-kwargs
+      - '{"enable_thinking":false}'
+    environment:
+      LLAMA_CACHE: /models
+    volumes:
+      - model-cache:/models
+    # Never published. Only the app reaches it, over the compose network.
+    expose:
+      - "8080"
+
+volumes:
+  model-cache:

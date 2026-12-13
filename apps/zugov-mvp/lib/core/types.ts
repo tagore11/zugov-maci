@@ -6,6 +6,8 @@
  * projections of that record. Change the rule, keep the preference.
  */
 
+import type { Locale } from "../i18n/locale";
+
 export type Id = string;
 
 /** One option on the table. */
@@ -65,7 +67,11 @@ export interface Ballot<Shape = unknown> {
 export type MechanismId =
   | "approval"
   | "ranked"
+  | "pairwise"
+  | "borda"
+  | "score"
   | "quadratic"
+  | "correlation"
   | "consent"
   | "allocate";
 
@@ -100,9 +106,16 @@ export interface Mechanism<Shape = unknown> {
   question: string;
   /** Project a preference vector into a ballot this mechanism can count. */
   project(vector: PreferenceVector, options: Option[]): Ballot<Shape>;
-  /** Explain, in the participant's terms, what their ballot says. */
-  explain(ballot: Ballot<Shape>, options: Option[]): string[];
-  tally(ballots: Ballot<Shape>[], options: Option[]): Outcome;
+  /**
+   * Explain, in the participant's terms, what their ballot says. English unless
+   * a locale is passed.
+   */
+  explain(ballot: Ballot<Shape>, options: Option[], locale?: Locale): string[];
+  /**
+   * Count. The numbers never depend on the locale, only the wording of the
+   * notes does, and a receipt is always built without one.
+   */
+  tally(ballots: Ballot<Shape>[], options: Option[], locale?: Locale): Outcome;
 }
 
 export const EPISTEMIC_QUESTIONS = [

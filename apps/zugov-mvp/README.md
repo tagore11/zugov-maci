@@ -3,7 +3,10 @@
 Bir topluluğun karar alırken kaybettiği iki şeyi kayda geçirir: önerinin arkasındaki akıl
 yürütmeyi, ve kimin gerçekten ne istediğini. Oylama kuralı bunların üstüne sonradan takılır.
 
-Tamamen yerel çalışır. Model bu bilgisayarda, veri bu bilgisayarda, hiçbir API anahtarı yok.
+Model açık kaynaktır ve topluluğun kendi makinesinde ya da okuyanın tarayıcısında çalışır. Hiçbir
+yapay zeka şirketinin API anahtarı yok. Arayüz Türkçe ve İngilizcedir.
+
+Aralık 2026'da eklenenler bu dosyanın sonunda, "Aralık 2026" başlığı altında.
 
 ## Kurulum
 
@@ -42,16 +45,17 @@ explain(ballot, options) -> string[]   // kişiye kendi diliyle ne oy verdiğini
 tally(ballots, options)  -> Outcome    // say
 ```
 
-Beş kural var: Onay, Sıralama (anlık ikinci tur), Ağırlık (quadratic), Rıza (sosyokrasi),
-Paylaştırma (quadratic funding). Yeni bir kural eklemek tek dosya, ve mevcut hiçbir tercihi
+Dokuz kural var: Onay, Sıralama (anlık ikinci tur), İkili karşılaştırma (Condorcet), Sıraya göre
+puan (Borda), Puanlama, Ağırlık (quadratic), Köprü (korelasyon ağırlıklı quadratic), Rıza
+(sosyokrasi), Paylaştırma (quadratic funding). Yeni bir kural eklemek tek dosya, ve mevcut hiçbir tercihi
 geçersiz kılmaz.
 
 ### 2. Kuralın kendisi denetlenir
 
-`analyseSensitivity()` aynı tercihleri beş kuraldan da geçirir ve kazananın değişip değişmediğine
+`analyseSensitivity()` aynı tercihleri dokuz kuraldan da geçirir ve kazananın değişip değişmediğine
 bakar.
 
-- Beşi de aynı sonucu veriyorsa kararı oda vermiştir, yazılım değil.
+- Hepsi aynı sonucu veriyorsa kararı oda vermiştir, yazılım değil.
 - Kuralı değiştirmek kazananı değiştiriyorsa bu sonuç meşru sayılmadan önce odanın hangi kuralla
   karar aldığını konuşması gerekir.
 
@@ -178,3 +182,69 @@ Postgres, `mvp_decisions` tablosu (`lib/store.ts`). Kimlik ve üyeliğin zaten o
 Şema tek dosyada bootstrap edilir (`lib/db.ts`), ayrı bir migrasyon aracı yok. Eski JSON
 dosyadan geçiş `npm run migrate:decisions` ile yapıldı, bir kerelik betik
 (`scripts/migrate-decisions-to-postgres.ts`).
+
+## Aralık 2026
+
+### Kaynaklı özet
+
+Bir karara PDF, Word, metin ya da Markdown dosyası eklenebilir. Dosya metne çevrilir, numaralı
+bölümlere ayrılır (`lib/llm/passages.ts`) ve parça parça özetlenir. Modelden her not için dayandığı
+bölümün numarası ve o bölümden kopyalanmış birkaç kelime istenir. `lib/llm/summary-core.ts`
+içindeki `verifyNotes()` kopyalanan kelimeleri metinde arar. Bulamazsa notu atar ve kaç notun
+atıldığını ekranda söyler. Notta metinde geçmeyen bir sayı varsa not yine atılır. Ekranda notun
+yanında modelin alıntısı gösterilmez, metnin o alıntıyı içeren kendi cümlesi gösterilir.
+
+Üç katman var ve hepsi aynı denetimden geçer:
+
+| katman | nerede | ne zaman |
+| --- | --- | --- |
+| Sunucu modeli | topluluğun makinesi, `lib/llm/provider.ts` | giriş yapmış okuyucu "Özetle" derse. Sonuç dil başına saklanır |
+| Tarayıcı modeli | okuyanın tarayıcısı, WebGPU, `lib/llm/browser.ts` | okuyucu "Bu tarayıcıda özetle" derse. Metin cihazdan çıkmaz |
+| Model yok | `extractPoints()` | model kapalıysa ya da okuyucu giriş yapmadıysa. Metnin kendi cümleleri |
+
+### Modeller
+
+Sunucu: Qwen3.5 4B (Apache-2.0), 4 bit. Yaklaşık 5,5 GB bellek ister, GPU gerekmez. Küçük VPS için
+2B, 16 GB ve üstü için 9B seçilebilir, bkz. `models/zugov-grounding.Modelfile` ve `deploy/`.
+Tarayıcı: Qwen3.5 2B, cihaz belleği azsa 0.8B (`@mlc-ai/web-llm` içindeki hazır derlemeler).
+
+Bu sürümde iki şey ölçülmedi ve ölçülmeden iddia edilmemeli: Qwen3.5'in bu uygulamanın
+istemlerindeki Türkçe doğruluğu, ve tarayıcı modelinin gerçek bir cihazdaki hızı. Yukarıdaki
+"küçük modelin neyi beceremediği" bölümündeki sayılar Qwen2.5 3B içindir.
+
+### Köprü kuralı
+
+`lib/core/mechanisms/correlation.ts`. Her pusula önce quadratic oya çevrilir. Sonra iki pusula
+arasındaki benzerlik oy vektörlerinin kosinüsü olarak ölçülür (negatifse sıfır sayılır) ve her
+pusulanın ağırlığı `1 / karekök(1 + benzerliklerin karelerinin toplamı)` olur. Birbirinin aynısı m
+pusula toplamda karekök(m) kadar sayılır. Ortak yönü olmayan pusulalar tam ağırlıkla sayılır.
+Sınırları dosyanın başında yazılı: iki seçenekli kararlarda her çoğunluğu kareköküne doğru
+sıkıştırır, benzerliği tek bir karar içinde ölçer, ve tanım proje dışında kimse tarafından
+incelenmedi.
+
+### Giriş
+
+E-posta kodu ve Google eklendi, cüzdan ve tarayıcıda tutulan anahtar yerinde duruyor. Arka uç
+değişmedi: e-posta adresi sunucudaki bir sırla bir anahtara çevrilir (`lib/auth/identity.ts`) ve
+arka ucun giriş mesajını o anahtar imzalar. Bunun anlamı o dosyanın başında açıkça yazıyor: sırrı
+elinde tutan, e-posta ile giren herkes adına giriş yapabilir.
+
+### Kapatılan açıklar
+
+- Tercih kaydı artık oturumdaki hesaba yazılıyor. Önceden istek gövdesindeki `subjectId` olduğu gibi
+  kabul ediliyordu, yani herkes herkes adına oy yazabiliyordu.
+- Karar açmak ve dosya eklemek üyelik kademesine bakıyor.
+- `/api/decisions` listesi artık pusulaları ve adresleri döndürmüyor.
+- Tercih kaydı satır kilidiyle yapılıyor. Önceden bütün satır okunup geri yazılıyordu ve uzun süren
+  bir model çağrısı o sırada verilen oyları silebiliyordu.
+
+### Yerelde denemek
+
+```bash
+cp .env.example .env.local     # ZUGOV_IDENTITY_SECRET satırını doldur
+npm install
+npm run model:install          # isteğe bağlı, ollama ile qwen3.5:4b indirir
+npm run dev
+```
+
+SMTP ayarı yoksa giriş kodu `npm run dev` çalışan terminale yazılır.

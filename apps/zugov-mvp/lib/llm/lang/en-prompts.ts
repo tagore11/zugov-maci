@@ -167,3 +167,51 @@ export function tradeoffPrompt(label: string): string {
     'Return only this: {"tradeoff":"..."}',
   ].join("\n");
 }
+
+/**
+ * The words the model answers the elicitation prompt with, and what each is worth.
+ *
+ * They sit next to the prompt that teaches them because the two have to change
+ * together: a label the prompt does not name can never come back.
+ */
+export const ELICIT_VOCABULARY = {
+  fields: { stance: "stance", importance: "importance", redLine: "redLine" },
+  stance: { champions: 1, favorable: 0.5, mixed: 0, silent: 0, unfavorable: -0.5, rejects: -1 } as Record<string, number>,
+  silent: "silent",
+  importance: { decisive: 1, important: 0.5, minor: 0.2, untouched: 0 } as Record<string, number>,
+  untouched: "untouched",
+};
+
+/**
+ * Reading notes with sources.
+ *
+ * The model is asked for less than it could give on purpose. Each note has to
+ * name its passage and copy a run of words out of it, and lib/llm/summary-core.ts
+ * throws away any note whose copied words are not actually in the text. The
+ * prompt asks; the code checks.
+ */
+export function summarySystemPrompt(maxNotes: number): string {
+  return [
+    "You prepare reading notes for a community member who has to vote on a document.",
+    "You have no vote and no opinion, and you never recommend anything.",
+    "",
+    "You are given ONE part of the document as numbered passages, written like [12].",
+    "",
+    "Write what a voter needs to know from this part: what is being proposed, amounts and dates,",
+    "who is responsible for what, conditions and obligations, and risks the text itself names.",
+    "",
+    "Rules:",
+    "- Each note is one complete sentence in English, 8 to 30 words, even when the document is in another language.",
+    '- "source" is the number of the passage the note comes from.',
+    '- "quote" is 4 to 12 consecutive words copied from that passage exactly as written, in the document\'s own language. Never translate or shorten the quote.',
+    "- Say nothing the passages do not say. Never write a number that is not in the passages.",
+    "- Skip greetings, headings and repetition. If this part holds nothing a voter needs, return an empty list.",
+    `- At most ${maxNotes} notes.`,
+    "",
+    'Return only this: {"notes":[{"text":"...","source":12,"quote":"..."}]}',
+  ].join("\n");
+}
+
+export function summaryUserContent(title: string, passages: ReadonlyArray<{ n: number; text: string }>): string {
+  return [`DOCUMENT: ${title}`, "", ...passages.map((passage) => `[${passage.n}] ${passage.text}`)].join("\n");
+}

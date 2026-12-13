@@ -1,5 +1,6 @@
 import type { Ballot, Id, Mechanism, Option, PreferenceVector } from "../types";
 import { APPROVAL_THRESHOLD, contestOf, labelOf, stanceFor, winnerOf } from "./shared";
+import { mechanismLines, mechanismText } from "./text";
 
 export interface ApprovalShape {
   approved: Id[];
@@ -12,8 +13,8 @@ export interface ApprovalShape {
  */
 export const approval: Mechanism<ApprovalShape> = {
   id: "approval",
-  name: "Approval",
-  question: "Which options can you accept?",
+  name: mechanismText("approval").name,
+  question: mechanismText("approval").question,
 
   project(vector: PreferenceVector, options: Option[]): Ballot<ApprovalShape> {
     const approved = options
@@ -22,13 +23,12 @@ export const approval: Mechanism<ApprovalShape> = {
     return { mechanismId: "approval", subjectId: vector.subjectId, decisionId: vector.decisionId, shape: { approved } };
   },
 
-  explain(ballot, options) {
-    if (ballot.shape.approved.length === 0) {
-      return ["You approve of no option. Your vote does not enter the tally."];
-    }
+  explain(ballot, options, locale) {
+    const lines = mechanismLines(locale);
+    if (ballot.shape.approved.length === 0) return [lines.approvalNone];
     return [
-      `What you approve: ${ballot.shape.approved.map((id) => labelOf(options, id)).join(", ")}.`,
-      "There is no ranking among what you approve, all of it counts equally.",
+      lines.approvalList(ballot.shape.approved.map((id) => labelOf(options, id)).join(", ")),
+      lines.approvalEqual,
     ];
   },
 

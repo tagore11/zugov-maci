@@ -1,12 +1,11 @@
-import type { Ballot, Id, Mechanism, Option } from "../types";
-import { contestOf, fix, labelOf, stanceFor } from "./shared";
+import type { Ballot, Id, Mechanism } from "../types";
+import { contestOf, fix, labelOf, orderOf } from "./shared";
+import { mechanismLines, mechanismText } from "./text";
 
 export interface RankedShape {
   /** Best first. Options the participant is actively against are left out. */
   order: Id[];
 }
-
-const AGAINST = -0.34;
 
 /**
  * Instant-runoff. Eliminates the weakest first choice each round and moves
@@ -14,53 +13,46 @@ const AGAINST = -0.34;
  */
 export const ranked: Mechanism<RankedShape> = {
   id: "ranked",
-  name: "Ranked",
-  question: "Order the options from what you want most to what you want least.",
+  name: mechanismText("ranked").name,
+  question: mechanismText("ranked").question,
 
   project(vector, options): Ballot<RankedShape> {
-    const order = options
-      .map((o) => ({ option: o, stance: stanceFor(vector, o.id) }))
-      .filter(({ stance }) => stance.support > AGAINST)
-      .sort((a, b) => {
-        const bySupport = b.stance.support - a.stance.support;
-        if (Math.abs(bySupport) > 1e-9) return bySupport;
-        const bySalience = b.stance.salience - a.stance.salience;
-        if (Math.abs(bySalience) > 1e-9) return bySalience;
-        return a.option.id.localeCompare(b.option.id);
-      })
-      .map(({ option }) => option.id);
-    return { mechanismId: "ranked", subjectId: vector.subjectId, decisionId: vector.decisionId, shape: { order } };
+    return {
+      mechanismId: "ranked",
+      subjectId: vector.subjectId,
+      decisionId: vector.decisionId,
+      shape: { order: orderOf(vector, options) },
+    };
   },
 
-  explain(ballot, options) {
-    if (ballot.shape.order.length === 0) return ["No option made it into your order."];
+  explain(ballot, options, locale) {
+    const lines = mechanismLines(locale);
+    if (ballot.shape.order.length === 0) return [lines.rankedNone];
     const named = ballot.shape.order.map((id, i) => `${i + 1}. ${labelOf(options, id)}`);
-    return [
-      `Your order: ${named.join("  ·  ")}`,
-      "If your first choice is eliminated, your vote moves to your next one. It is never wasted.",
-    ];
+    return [lines.rankedOrder(named.join("  ·  ")), lines.rankedTransfer];
   },
 
-  tally(ballots, options) {
+  tally(ballots, options, locale) {
+    const lines = mechanismLines(locale);
     const notes: string[] = [];
-    let alive = new Set(options.map((o) => o.id));
+    const alive = new Set(options.map((o) => o.id));
     const firstRoundCounts = countFirst(ballots, alive);
 
     while (alive.size > 1) {
       const counts = countFirst(ballots, alive);
       const cast = sum(Object.values(counts));
       if (cast === 0) {
-        notes.push("No valid votes remain.");
+        notes.push(lines.rankedNoVotes);
         break;
       }
       const leader = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
       if (leader[1] * 2 > cast) {
-        notes.push(`${labelOf(options, leader[0])} reached an absolute majority among ${alive.size} remaining options.`);
+        notes.push(lines.rankedMajority(labelOf(options, leader[0]), alive.size));
         break;
       }
       const weakest = Object.entries(counts).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))[0];
       alive.delete(weakest[0]);
-      notes.push(`${labelOf(options, weakest[0])} was eliminated, its votes moved to the next preference.`);
+      notes.push(lines.rankedEliminated(labelOf(options, weakest[0])));
     }
 
     const finalCounts = countFirst(ballots, alive);

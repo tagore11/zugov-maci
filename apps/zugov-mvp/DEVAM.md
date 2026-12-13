@@ -2,6 +2,23 @@
 
 Bu oturumun bıraktığı yer. 2 Eylül 2026.
 
+## 13 Aralık 2026
+
+Bu oturumda eklenenler README'nin sonundaki "Aralık 2026" bölümünde. Sunucu kurulumu
+`deploy/KURULUM.md` dosyasında.
+
+Yapılmayanlar ve açık kalanlar:
+
+- Docker imajı, model kabı ve nginx ayarı hiçbir sunucuda denenmedi.
+- Qwen3.5 ile Türkçe doğruluk testi (üç kişilik eski test) yeniden yapılmadı.
+- Tarayıcı içi model gerçek bir tarayıcıda WebGPU ile çalıştırılmadı. Kod yazıldı ve derleniyor.
+- Google girişi gerçek bir OAuth istemcisiyle denenmedi. E-posta kodu yerelde uçtan uca denendi.
+- Köprü kuralının tanımı danışmanlara gösterilmedi.
+- MACI tarafında quadratic oy ağırlığı hâlâ 1'e sabit. Bu uygulamadaki dokuz kural açık pusulalar
+  üzerinde sayıyor, gizli oy yolu ayrı bir iş.
+- `apps/zugov-backend` içindeki commit edilmemiş iki değişikliğe (app.ts, zupollService.ts)
+  dokunulmadı, onlar Sait'in bilgisayarında duruyor.
+
 ## Her şeyi ayağa kaldırmak
 
 Dört parça var ve üçü arka planda çalışıyor.
@@ -35,7 +52,7 @@ cd ~/Projects/zugov-maci/apps/zugov-backend
 DATABASE_URL="postgres://$USER@localhost:5432/zugov_test" pnpm test   # 437 test
 
 cd ~/Projects/zugov-maci/apps/zugov-mvp
-npm test                                                              # 37 test
+npm test                                                              # 77 test
 ```
 
 ## Bugün ne bitti (1 Eylül)

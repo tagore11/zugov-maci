@@ -8,7 +8,9 @@ import { shortAddress, useSession } from "@/lib/session";
 import { Button, Hint, Panel, Steps, Title } from "./ui";
 import { GroundingPanel } from "./GroundingPanel";
 import { WalletBar } from "./WalletBar";
-import { copy } from "@/lib/copy";
+import { SummaryPanel } from "./SummaryPanel";
+import { useCopy, useLocale } from "@/lib/i18n/client";
+import type { Copy } from "@/lib/copy";
 
 /**
  * Taking part, with as little in the way as the decision allows.
@@ -24,14 +26,6 @@ import { copy } from "@/lib/copy";
  * that. Writing in your own words is offered where it helps and skipped by
  * anyone who would rather just answer.
  */
-
-const SUPPORT_STEPS = [
-  { value: 1, label: copy.decisionFlow.supportSteps.for },
-  { value: 0, label: copy.decisionFlow.supportSteps.neutral },
-  { value: -1, label: copy.decisionFlow.supportSteps.against },
-];
-
-const STEP_LABELS = copy.decisionFlow.stepLabels;
 
 /** The one option someone marks as mattering most carries full weight. */
 const CHOSEN_SALIENCE = 1;
@@ -56,7 +50,9 @@ export function DecisionFlow({
   grounding: GroundingReport | null;
   knownNames: string[];
 }) {
-  const { address, isSignedIn } = useSession();
+  const copy = useCopy();
+  const locale = useLocale();
+  const { address, label, isSignedIn } = useSession();
   const canVote = useVotingPermission(communityId, address);
 
   const [step, setStep] = useState(0);
@@ -90,8 +86,8 @@ export function DecisionFlow({
       createdAt: new Date().toISOString(),
       confirmed: false,
     };
-    return mechanism.explain(mechanism.project(vector, options), options);
-  }, [mechanism, weighted, options, subjectId, decisionId]);
+    return mechanism.explain(mechanism.project(vector, options), options, locale);
+  }, [mechanism, weighted, options, subjectId, decisionId, locale]);
 
   function update(optionId: string, patch: Partial<Stance>) {
     setStances((current) => current.map((s) => (s.optionId === optionId ? { ...s, ...patch } : s)));
@@ -104,7 +100,7 @@ export function DecisionFlow({
       const response = await fetch(`/api/decisions/${decisionId}/elicit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subjectId, text }),
+        body: JSON.stringify({ text }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? copy.decisionFlow.readFailed);
@@ -167,15 +163,19 @@ export function DecisionFlow({
 
   return (
     <div className="space-y-6">
-      <Steps labels={STEP_LABELS} current={step} />
+      <Steps labels={copy.decisionFlow.stepLabels} current={step} />
 
       {step === 0 ? (
         <Panel>
           <Title as="h1">{title}</Title>
-          {body ? <p className="prose-read mt-5 max-w-[62ch]">{body}</p> : null}
+          {body ? <p className="prose-read mt-5 max-w-[62ch] whitespace-pre-line">{body}</p> : null}
 
           <div className="mt-7 border-t border-line pt-6">
             <GroundingPanel decisionId={decisionId} options={options} initial={grounding} />
+          </div>
+
+          <div className="mt-8">
+            <SummaryPanel decisionId={decisionId} />
           </div>
 
           <div className="mt-8">
@@ -219,6 +219,7 @@ export function DecisionFlow({
             </>
           ) : (
             <OptionStep
+              copy={copy}
               option={options[optionIndex]}
               stance={stances.find((s) => s.optionId === options[optionIndex].id)!}
               index={optionIndex}
@@ -290,7 +291,7 @@ export function DecisionFlow({
             <Button kind="plain" onClick={() => setStep(2)}>
               {copy.decisionFlow.back}
             </Button>
-            <span className="ml-auto font-mono text-[12px] text-ink-faint">{shortAddress(subjectId)}</span>
+            <span className="ml-auto font-mono text-[12px] text-ink-faint">{label ?? shortAddress(subjectId)}</span>
           </div>
         </Panel>
       ) : null}
@@ -299,6 +300,7 @@ export function DecisionFlow({
 }
 
 function OptionStep({
+  copy,
   option,
   stance,
   index,
@@ -307,6 +309,7 @@ function OptionStep({
   onBack,
   onNext,
 }: {
+  copy: Copy;
   option: Option;
   stance: Stance;
   index: number;
@@ -315,6 +318,11 @@ function OptionStep({
   onBack: () => void;
   onNext: () => void;
 }) {
+  const supportSteps = [
+    { value: 1, label: copy.decisionFlow.supportSteps.for },
+    { value: 0, label: copy.decisionFlow.supportSteps.neutral },
+    { value: -1, label: copy.decisionFlow.supportSteps.against },
+  ];
   return (
     <>
       <p className="mb-2 font-mono text-[12px] tabular-nums text-ink-faint">
@@ -330,7 +338,7 @@ function OptionStep({
       ) : null}
 
       <div className="mt-6 grid gap-2">
-        {SUPPORT_STEPS.map((choice) => {
+        {supportSteps.map((choice) => {
           const active = choice.value === stance.support;
           return (
             <button

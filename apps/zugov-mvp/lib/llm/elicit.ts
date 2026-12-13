@@ -1,11 +1,8 @@
 import type { Id, Option, PreferenceVector, Stance } from "../core/types";
 import { clamp, fix } from "../core/mechanisms";
 import { MODEL_NAME, ModelUnavailableError, completeJson } from "./provider";
-import { enLanguagePack, type LanguagePack } from "./lang/en";
-import { elicitationSystemPrompt, elicitationUserContent } from "./lang/en-prompts";
-
-/** The one line that changes when this app speaks a second language. */
-const LANG: LanguagePack = enLanguagePack;
+import { detectTextLocale } from "../i18n/locale";
+import { languageFor, type LanguagePack } from "./lang";
 
 /**
  * Preference elicitation.
@@ -31,42 +28,23 @@ const LANG: LanguagePack = enLanguagePack;
  */
 
 /**
- * Labels are chosen to be far apart as strings, not just in meaning. An earlier
- * vocabulary used "strongly_wants" and "strongly_does_not_want", which differ
- * by one word, and the model returned the first one for a sentence that
- * plainly said the opposite. Distinct words fixed it outright.
+ * The labels themselves live with the prompt that teaches them, one vocabulary
+ * per language (lib/llm/lang/*-prompts.ts, ELICIT_VOCABULARY). They are chosen
+ * to be far apart as strings, not just in meaning. An earlier vocabulary used
+ * "strongly_wants" and "strongly_does_not_want", which differ by one word, and
+ * the model returned the first one for a sentence that plainly said the
+ * opposite. Distinct words fixed it outright.
  */
-const STANCE_LABELS = {
-  champions: 1,
-  favorable: 0.5,
-  mixed: 0,
-  silent: 0,
-  unfavorable: -0.5,
-  rejects: -1,
-} as const;
 
-const IMPORTANCE_LABELS = {
-  decisive: 1,
-  important: 0.5,
-  minor: 0.2,
-  untouched: 0,
-} as const;
-
-type StanceLabel = keyof typeof STANCE_LABELS;
-type ImportanceLabel = keyof typeof IMPORTANCE_LABELS;
-
-interface OptionAnswer {
-  /**
-   * Asked for, then discarded. Making the model quote before it labels raises
-   * label accuracy noticeably, but a 3B model paraphrases instead of quoting,
-   * so what it writes here is not fit to show anyone. The sentence the UI
-   * displays is pulled out of the person's own text in code, below.
-   */
-  quote?: string;
-  stance?: string;
-  importance?: string;
-  redLine?: boolean;
-}
+/**
+ * What the model sends back, keyed by whatever field names its language's
+ * prompt asked for. A quote is asked for too and then discarded: making the
+ * model quote before it labels raises label accuracy noticeably, but a small
+ * model paraphrases instead of quoting, so what it writes there is not fit to
+ * show anyone. The sentence the UI displays is pulled out of the person's own
+ * text in code, below.
+ */
+type OptionAnswer = Record<string, unknown>;
 
 export interface ElicitResult {
   vector: PreferenceVector;
@@ -89,6 +67,9 @@ export async function elicitPreference(args: {
   text: string;
   options: Option[];
 }): Promise<ElicitResult> {
+  // Read in the language the person wrote in, whatever their interface is set to.
+  const { lang, prompts } = languageFor(detectTextLocale(args.text));
+  const vocabulary = prompts.ELICIT_VOCABULARY;
   const answers = new Map<Id, OptionAnswer>();
   let failures = 0;
 
@@ -97,8 +78,8 @@ export async function elicitPreference(args: {
       answers.set(
         option.id,
         await completeJson<OptionAnswer>(
-          elicitationSystemPrompt(option),
-          elicitationUserContent(args.text),
+          prompts.elicitationSystemPrompt(option),
+          prompts.elicitationUserContent(args.text),
           { maxTokens: 300 },
         ),
       );
@@ -109,28 +90,34 @@ export async function elicitPreference(args: {
   }
 
   if (failures === args.options.length) {
-    return buildFromHeuristic(args, LANG.elicitCopy.heuristicNoModelResponse);
+    return buildFromHeuristic(args, lang, lang.elicitCopy.heuristicNoModelResponse);
   }
 
   const untouched: Id[] = [];
   const needsReview: Id[] = [];
   const stances: Stance[] = args.options.map((option) => {
     const answer = answers.get(option.id);
-    const stanceLabel = normaliseLabel(answer?.stance, STANCE_LABELS, "silent") as StanceLabel;
-    const importanceLabel = normaliseLabel(answer?.importance, IMPORTANCE_LABELS, "untouched") as ImportanceLabel;
+    const stanceLabel = normaliseLabel(lang, answer?.[vocabulary.fields.stance], vocabulary.stance, vocabulary.silent);
+    const importanceLabel = normaliseLabel(
+      lang,
+      answer?.[vocabulary.fields.importance],
+      vocabulary.importance,
+      vocabulary.untouched,
+    );
+    const support = vocabulary.stance[stanceLabel];
 
-    const quote = quoteFor(option, args.text);
-    if (!answer || stanceLabel === "silent") untouched.push(option.id);
-    if (quote && STANCE_LABELS[stanceLabel] === 0) needsReview.push(option.id);
+    const quote = quoteFor(lang, option, args.text);
+    if (!answer || stanceLabel === vocabulary.silent) untouched.push(option.id);
+    if (quote && support === 0) needsReview.push(option.id);
 
     return {
       optionId: option.id,
-      support: STANCE_LABELS[stanceLabel],
+      support,
       // The model's own certainty about its reading, not the person's. Never
       // touches weight; it only decides how loudly the UI asks for a review.
-      confidence: stanceLabel === "silent" ? 0 : 0.5,
-      salience: IMPORTANCE_LABELS[importanceLabel],
-      redLine: answer?.redLine === true,
+      confidence: stanceLabel === vocabulary.silent ? 0 : 0.5,
+      salience: vocabulary.importance[importanceLabel],
+      redLine: answer?.[vocabulary.fields.redLine] === true,
       rationale: quote,
     };
   });
@@ -138,8 +125,8 @@ export async function elicitPreference(args: {
   return {
     producedBy:
       failures === 0
-        ? LANG.elicitCopy.producedByLocalModel(MODEL_NAME)
-        : LANG.elicitCopy.producedByLocalModelPartial(MODEL_NAME, failures),
+        ? lang.elicitCopy.producedByLocalModel(MODEL_NAME)
+        : lang.elicitCopy.producedByLocalModelPartial(MODEL_NAME, failures),
     untouched,
     needsReview,
     vector: draft(args, stances),
@@ -151,13 +138,13 @@ export async function elicitPreference(args: {
  * Taken from their own text rather than from the model, so what the UI shows
  * back to them is verbatim theirs and cannot be a paraphrase or an invention.
  */
-function quoteFor(option: Option, text: string): string | undefined {
-  const needles = LANG.stemWords(option.label);
+function quoteFor(lang: LanguagePack, option: Option, text: string): string | undefined {
+  const needles = lang.stemWords(option.label);
   if (needles.length === 0) return undefined;
 
-  const sentences = LANG.splitSentences(text);
+  const sentences = lang.splitSentences(text);
   const hit = sentences.find((sentence) => {
-    const lower = LANG.toLocaleLower(sentence);
+    const lower = lang.toLocaleLower(sentence);
     return needles.some((needle) => lower.includes(needle));
   });
   return hit && hit.length <= 240 ? hit : hit?.slice(0, 239).concat("…");
@@ -177,15 +164,16 @@ function draft(args: { subjectId: Id; decisionId: Id }, stances: Stance[]): Pref
 
 function buildFromHeuristic(
   args: { subjectId: Id; decisionId: Id; text: string; options: Option[] },
+  lang: LanguagePack,
   producedBy: string,
 ): ElicitResult {
-  const raw = heuristicStances(args.text, args.options);
+  const raw = heuristicStances(args.text, args.options, lang);
   const untouched: Id[] = [];
   const needsReview: Id[] = [];
   const stances: Stance[] = args.options.map((option) => {
     const given = raw.find((s) => s.optionId === option.id);
     if (!given || given.salience === 0) untouched.push(option.id);
-    if (quoteFor(option, args.text) && (given?.support ?? 0) === 0) needsReview.push(option.id);
+    if (quoteFor(lang, option, args.text) && (given?.support ?? 0) === 0) needsReview.push(option.id);
     return {
       optionId: option.id,
       support: fix(clamp(Number(given?.support ?? 0), -1, 1)),
@@ -198,19 +186,23 @@ function buildFromHeuristic(
   return { producedBy, untouched, needsReview, vector: draft(args, stances) };
 }
 
-function normaliseLabel(value: unknown, table: Record<string, number>, fallback: string): string {
+function normaliseLabel(lang: LanguagePack, value: unknown, table: Record<string, number>, fallback: string): string {
   if (typeof value !== "string") return fallback;
-  const key = LANG.foldDiacritics(LANG.toLocaleLower(value).trim().replace(/[\s-]+/g, "_"));
+  const key = lang.foldDiacritics(lang.toLocaleLower(value).trim().replace(/[\s-]+/g, "_"));
   return key in table ? key : fallback;
 }
 
 /** Keyword scoring. Crude on purpose: it is a starting point a person edits. */
-export function heuristicStances(text: string, options: Option[]): Partial<Stance>[] {
-  const clauses = LANG.splitClauses(text.toLowerCase());
-  const { positive, negative, redline } = LANG.heuristicVocabulary;
+export function heuristicStances(
+  text: string,
+  options: Option[],
+  lang: LanguagePack = languageFor(detectTextLocale(text)).lang,
+): Partial<Stance>[] {
+  const clauses = lang.splitClauses(lang.toLocaleLower(text));
+  const { positive, negative, redline } = lang.heuristicVocabulary;
 
   return options.map((option) => {
-    const needles = option.label.toLowerCase().split(/\s+/).filter((w) => w.length > 3);
+    const needles = lang.stemWords(option.label);
     const mentioning = clauses.filter((clause) => needles.some((n) => clause.includes(n)));
     if (mentioning.length === 0) {
       return { optionId: option.id, support: 0, confidence: 0, salience: 0, redLine: false };

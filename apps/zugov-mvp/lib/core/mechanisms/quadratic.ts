@@ -1,5 +1,6 @@
-import type { Ballot, Id, Mechanism, Option } from "../types";
-import { CREDIT_BUDGET, contestOf, fix, labelOf, stanceFor, winnerOf } from "./shared";
+import type { Ballot, Id, Mechanism } from "../types";
+import { contestOf, creditsOf, fix, labelOf, votesOf, winnerOf } from "./shared";
+import { mechanismLines, mechanismText } from "./text";
 
 export interface QuadraticShape {
   /** optionId -> signed credits spent. Sum of |credits| never exceeds the budget. */
@@ -13,33 +14,27 @@ export interface QuadraticShape {
  */
 export const quadratic: Mechanism<QuadraticShape> = {
   id: "quadratic",
-  name: "Weighted",
-  question: "You have 100 credits. Spread them across the options you care about.",
+  name: mechanismText("quadratic").name,
+  question: mechanismText("quadratic").question,
 
   project(vector, options): Ballot<QuadraticShape> {
-    const weights = options.map((o) => {
-      const s = stanceFor(vector, o.id);
-      return { id: o.id, weight: Math.abs(s.support) * (0.25 + 0.75 * s.salience), sign: Math.sign(s.support) };
-    });
-    const total = weights.reduce((acc, w) => acc + w.weight, 0);
-    const credits: Record<Id, number> = {};
-    for (const w of weights) {
-      credits[w.id] = total === 0 ? 0 : fix(w.sign * (w.weight / total) * CREDIT_BUDGET);
-    }
-    return { mechanismId: "quadratic", subjectId: vector.subjectId, decisionId: vector.decisionId, shape: { credits } };
+    return {
+      mechanismId: "quadratic",
+      subjectId: vector.subjectId,
+      decisionId: vector.decisionId,
+      shape: { credits: creditsOf(vector, options) },
+    };
   },
 
-  explain(ballot, options) {
-    const spent = Object.entries(ballot.shape.credits)
-      .filter(([, c]) => Math.abs(c) >= 1)
-      .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
-    if (spent.length === 0) return ["You put no credits behind any option."];
+  explain(ballot, options, locale) {
+    const lines = mechanismLines(locale);
+    const spent = spentCredits(ballot.shape.credits);
+    if (spent.length === 0) return [lines.quadraticNone];
     return [
-      ...spent.map(
-        ([id, c]) =>
-          `${labelOf(options, id)}: ${Math.abs(Math.round(c))} credits ${c >= 0 ? "in support" : "in objection"} -> ${votesOf(c).toFixed(1)} votes`,
+      ...spent.map(([id, c]) =>
+        lines.quadraticLine(labelOf(options, id), Math.abs(Math.round(c)), c >= 0, votesOf(c).toFixed(1)),
       ),
-      "Doubling your credits only raises your votes by a factor of 1.41. Intense preference is expensive.",
+      lines.quadraticHow,
     ];
   },
 
@@ -61,6 +56,8 @@ export const quadratic: Mechanism<QuadraticShape> = {
   },
 };
 
-function votesOf(credits: number): number {
-  return Math.sign(credits) * Math.sqrt(Math.abs(credits));
+export function spentCredits(credits: Record<Id, number>): Array<[Id, number]> {
+  return Object.entries(credits)
+    .filter(([, c]) => Math.abs(c) >= 1)
+    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
 }

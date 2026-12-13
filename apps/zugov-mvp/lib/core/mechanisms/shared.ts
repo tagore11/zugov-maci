@@ -64,3 +64,51 @@ export function winnerOf(scores: OptionScore[]): Id | null {
   if (sorted[1] && sorted[1].score === sorted[0].score) return null; // honest tie
   return sorted[0].optionId;
 }
+
+/** Below this an option is something the participant is against, and is left off their order. */
+export const AGAINST_THRESHOLD = -0.34;
+
+/**
+ * A preference vector read as an order, best first.
+ *
+ * Shared by every rule that counts an order (instant runoff, head to head,
+ * points by rank), so the three of them can never disagree about what a
+ * person's order was. Options the participant is against are left out; the
+ * rules treat those as ranked below everything that is on the list.
+ */
+export function orderOf(vector: PreferenceVector, options: Option[]): Id[] {
+  return options
+    .map((option) => ({ option, stance: stanceFor(vector, option.id) }))
+    .filter(({ stance }) => stance.support > AGAINST_THRESHOLD)
+    .sort((a, b) => {
+      const bySupport = b.stance.support - a.stance.support;
+      if (Math.abs(bySupport) > 1e-9) return bySupport;
+      const bySalience = b.stance.salience - a.stance.salience;
+      if (Math.abs(bySalience) > 1e-9) return bySalience;
+      return a.option.id.localeCompare(b.option.id);
+    })
+    .map(({ option }) => option.id);
+}
+
+/** Signed credits per option, summing to at most the budget in absolute value. */
+export function creditsOf(vector: PreferenceVector, options: Option[]): Record<Id, number> {
+  const weights = options.map((option) => {
+    const stance = stanceFor(vector, option.id);
+    return {
+      id: option.id,
+      weight: Math.abs(stance.support) * (0.25 + 0.75 * stance.salience),
+      sign: Math.sign(stance.support),
+    };
+  });
+  const total = weights.reduce((acc, w) => acc + w.weight, 0);
+  const credits: Record<Id, number> = {};
+  for (const w of weights) {
+    credits[w.id] = total === 0 ? 0 : fix(w.sign * (w.weight / total) * CREDIT_BUDGET);
+  }
+  return credits;
+}
+
+/** Credits to votes. Four times the credits buys twice the votes. */
+export function votesOf(credits: number): number {
+  return Math.sign(credits) * Math.sqrt(Math.abs(credits));
+}

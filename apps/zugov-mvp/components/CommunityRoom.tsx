@@ -6,14 +6,14 @@ import { communities, type Community, type MembershipStatus } from "@/lib/ag/cli
 import { useSession } from "@/lib/session";
 import { WalletBar } from "./WalletBar";
 import { Button, Hint, Title } from "./ui";
-import { copy } from "@/lib/copy";
+import { useCopy } from "@/lib/i18n/client";
 
 interface Decision {
   id: string;
   title: string;
   options: { id: string; label: string }[];
   mechanismId: string;
-  preferences: unknown[];
+  participants: number;
 }
 
 /**
@@ -25,12 +25,14 @@ interface Decision {
  * when pressed.
  */
 export function CommunityRoom({ communityId }: { communityId: string }) {
+  const copy = useCopy();
   const { address, isSignedIn } = useSession();
   const [community, setCommunity] = useState<Community | null>(null);
   const [membership, setMembership] = useState<MembershipStatus | null>(null);
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
 
   const loadMembership = useCallback(async () => {
     if (!isSignedIn) {
@@ -49,7 +51,7 @@ export function CommunityRoom({ communityId }: { communityId: string }) {
     communities
       .get(communityId)
       .then((data) => alive && setCommunity(data))
-      .catch(() => alive && setError(copy.communityRoom.notFound));
+      .catch(() => alive && setNotFound(true));
     fetch(`/api/decisions?community=${encodeURIComponent(communityId)}`)
       .then((r) => r.json())
       .then((data: Decision[]) => alive && setDecisions(data))
@@ -76,13 +78,13 @@ export function CommunityRoom({ communityId }: { communityId: string }) {
     }
   }
 
-  if (error && !community) {
+  if (notFound && !community) {
     return (
       <main className="mx-auto max-w-2xl px-4 py-12">
         <Link href="/" className="tap text-[14px] text-ink-soft underline underline-offset-4">
           {copy.communityRoom.backToCommunities}
         </Link>
-        <p className="mt-8 text-[16px] text-alarm">{error}</p>
+        <p className="mt-8 text-[16px] text-alarm">{copy.communityRoom.notFound}</p>
       </main>
     );
   }
@@ -183,7 +185,7 @@ export function CommunityRoom({ communityId }: { communityId: string }) {
                     {decision.options.map((o) => o.label).join(", ")}
                   </p>
                   <p className="mt-2 font-mono text-[12px] tabular-nums text-ink-faint">
-                    {decision.preferences.length} {copy.communityRoom.participantCount}
+                    {decision.participants} {copy.communityRoom.participantCount}
                   </p>
                 </Link>
               </li>

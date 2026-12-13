@@ -3,10 +3,10 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { getDecision } from "@/lib/store";
 import { analyseSensitivity, decide } from "@/lib/core/decide";
-import { getMechanism, labelOf } from "@/lib/core/mechanisms";
+import { MECHANISM_ORDER, labelOf, mechanismText, unitText } from "@/lib/core/mechanisms";
 import { Hint, Panel, Title } from "@/components/ui";
 import { buildReceipt } from "@/lib/core/receipt";
-import { copy } from "@/lib/copy";
+import { getCopy } from "@/lib/i18n/server";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +26,8 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
   const isLocal = host.startsWith("localhost") || host.startsWith("127.0.0.1") || host.startsWith("[::1]");
   const origin = `${isLocal ? "http" : "https"}://${host}`;
 
-  const mechanism = getMechanism(decision.mechanismId);
+  const { locale, copy } = await getCopy();
+  const mechanism = mechanismText(decision.mechanismId, locale);
   const back = (
     <Link href={`/decision/${decision.id}`} className="tap text-[14px] text-ink-soft underline underline-offset-4">
       {copy.result.backToDecision}
@@ -45,7 +46,9 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
     );
   }
 
-  const outcome = decide(decision.preferences, decision.options, decision.mechanismId);
+  // Counted in the reader's language for the screen. The receipt below is always
+  // built in English, so its signature is the same for every reader.
+  const outcome = decide(decision.preferences, decision.options, decision.mechanismId, locale);
   const receipt = buildReceipt({
     decisionId: decision.id,
     title: decision.title,
@@ -54,7 +57,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
     preferences: decision.preferences,
     salt: decision.salt ?? decision.id,
   });
-  const sensitivity = analyseSensitivity(decision.preferences, decision.options);
+  const sensitivity = analyseSensitivity(decision.preferences, decision.options, locale);
   const ranked = [...outcome.scores].sort((a, b) => b.score - a.score);
   const top = Math.max(1, ...ranked.map((s) => Math.abs(s.score)));
 
@@ -89,7 +92,8 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
                     {labelOf(decision.options, score.optionId)}
                   </span>
                   <span className="font-mono text-[12px] tabular-nums text-ink-faint">
-                    {score.score.toFixed(score.score % 1 === 0 ? 0 : 1)} {score.unit}
+                    {score.score.toLocaleString(locale === "tr" ? "tr-TR" : "en-US", { maximumFractionDigits: 1 })}{" "}
+                    {unitText(score.unit, locale)}
                   </span>
                 </div>
                 <span className="mt-2 block h-2 w-full overflow-hidden bg-sunk">
@@ -141,7 +145,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
 
         <p className="prose-read mt-3 max-w-[58ch] text-ink-soft">
           {sensitivity.verdict === "robust"
-            ? copy.result.verdictBody.robust
+            ? copy.result.verdictBody.robust(MECHANISM_ORDER.length)
             : sensitivity.verdict === "leaning"
               ? copy.result.verdictBody.leaning
               : copy.result.verdictBody.contested}

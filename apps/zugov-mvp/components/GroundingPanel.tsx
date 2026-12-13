@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { GroundingReport, Option } from "@/lib/core/types";
 import { EPISTEMIC_QUESTIONS } from "@/lib/core/types";
 import { Button } from "./ui";
-import { copy } from "@/lib/copy";
+import { useCopy } from "@/lib/i18n/client";
 
 /**
  * What the engine says, kept to what a person can hold in their head.
@@ -22,6 +22,7 @@ export function GroundingPanel({
   options: Option[];
   initial: GroundingReport | null;
 }) {
+  const copy = useCopy();
   const [report, setReport] = useState<GroundingReport | null>(initial);
   const [busy, setBusy] = useState<"crux" | "audit" | null>(null);
   const [error, setError] = useState<string | null>(null);

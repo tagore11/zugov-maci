@@ -1,5 +1,6 @@
 import type { Ballot, Id, Mechanism, Option } from "../types";
 import { CREDIT_BUDGET, contestOf, fix, labelOf, stanceFor, winnerOf } from "./shared";
+import { mechanismLines, mechanismText } from "./text";
 
 export interface AllocateShape {
   /** optionId -> share of this participant's pot, 0..100, sums to <= 100. */
@@ -13,8 +14,8 @@ export interface AllocateShape {
  */
 export const allocate: Mechanism<AllocateShape> = {
   id: "allocate",
-  name: "Allocation",
-  question: "How would you split the resource across the options?",
+  name: mechanismText("allocate").name,
+  question: mechanismText("allocate").question,
 
   project(vector, options): Ballot<AllocateShape> {
     const weights = options.map((o) => {
@@ -27,18 +28,16 @@ export const allocate: Mechanism<AllocateShape> = {
     return { mechanismId: "allocate", subjectId: vector.subjectId, decisionId: vector.decisionId, shape: { shares } };
   },
 
-  explain(ballot, options) {
+  explain(ballot, options, locale) {
+    const lines = mechanismLines(locale);
     const given = Object.entries(ballot.shape.shares)
       .filter(([, v]) => v >= 1)
       .sort((a, b) => b[1] - a[1]);
-    if (given.length === 0) return ["You gave no share to any option."];
-    return [
-      ...given.map(([id, v]) => `${labelOf(options, id)}: ${Math.round(v)}%`),
-      "Many people giving a little to one option outweighs one person giving a lot.",
-    ];
+    if (given.length === 0) return [lines.allocateNone];
+    return [...given.map(([id, v]) => lines.allocateLine(labelOf(options, id), Math.round(v))), lines.allocateHow];
   },
 
-  tally(ballots, options) {
+  tally(ballots, options, locale) {
     const scores = options.map((option) => {
       const roots = ballots.reduce((acc, b) => acc + Math.sqrt(Math.max(0, b.shape.shares[option.id] ?? 0)), 0);
       return { optionId: option.id, score: fix(roots * roots), unit: "matched share" };
@@ -50,7 +49,7 @@ export const allocate: Mechanism<AllocateShape> = {
       participantCount: ballots.length,
       contest: contestOf(scores),
       redLines: [],
-      notes: ["The result is a proposed split, not a single winner."],
+      notes: [mechanismLines(locale).allocateNote],
     };
   },
 };

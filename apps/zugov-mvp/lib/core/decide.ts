@@ -1,4 +1,5 @@
-import { getMechanism, MECHANISM_ORDER, collectRedLines, fix } from "./mechanisms";
+import { getMechanism, MECHANISM_ORDER, collectRedLines, fix, mechanismText } from "./mechanisms";
+import type { Locale } from "../i18n/locale";
 import type { Id, MechanismId, Option, Outcome, PreferenceVector } from "./types";
 
 export class UnconfirmedPreferenceError extends Error {
@@ -24,13 +25,14 @@ export function decide(
   vectors: PreferenceVector[],
   options: Option[],
   mechanismId: MechanismId,
+  locale?: Locale,
 ): Outcome {
   for (const vector of vectors) {
     if (!vector.confirmed) throw new UnconfirmedPreferenceError(vector.subjectId);
   }
   const mechanism = getMechanism(mechanismId);
   const ballots = vectors.map((v) => mechanism.project(v, options));
-  const outcome = mechanism.tally(ballots, options);
+  const outcome = mechanism.tally(ballots, options, locale);
   return { ...outcome, redLines: collectRedLines(vectors, options) };
 }
 
@@ -55,11 +57,14 @@ export interface SensitivityReport {
  * rule. This exposes it: if swapping the rule swaps the winner, the room is
  * being governed by its software, and it deserves to know.
  */
-export function analyseSensitivity(vectors: PreferenceVector[], options: Option[]): SensitivityReport {
+export function analyseSensitivity(
+  vectors: PreferenceVector[],
+  options: Option[],
+  locale?: Locale,
+): SensitivityReport {
   const byMechanism = MECHANISM_ORDER.map((id) => {
-    const mechanism = getMechanism(id);
     const outcome = decide(vectors, options, id);
-    return { mechanismId: id, name: mechanism.name, winnerId: outcome.winnerId, contest: outcome.contest };
+    return { mechanismId: id, name: mechanismText(id, locale).name, winnerId: outcome.winnerId, contest: outcome.contest };
   });
 
   const winners = byMechanism.map((m) => m.winnerId).filter((w): w is Id => w !== null);

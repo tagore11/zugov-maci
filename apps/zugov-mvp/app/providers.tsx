@@ -5,6 +5,8 @@ import { useState, type ReactNode } from "react";
 import { WagmiProvider, createConfig, http } from "wagmi";
 import { mainnet, sepolia } from "wagmi/chains";
 import { SessionProvider } from "@/lib/session";
+import { LocaleProvider } from "@/lib/i18n/client";
+import type { Locale } from "@/lib/i18n/locale";
 
 /**
  * Wallet and session wiring.
@@ -25,13 +27,15 @@ const config = createConfig({
   ssr: true,
 });
 
-export function Providers({ children }: { children: ReactNode }) {
+export function Providers({ children, locale }: { children: ReactNode; locale: Locale }) {
   const [queryClient] = useState(() => new QueryClient());
   return (
-    <WagmiProvider config={config}>
-      <QueryClientProvider client={queryClient}>
-        <SessionProvider>{children}</SessionProvider>
-      </QueryClientProvider>
-    </WagmiProvider>
+    <LocaleProvider locale={locale}>
+      <WagmiProvider config={config}>
+        <QueryClientProvider client={queryClient}>
+          <SessionProvider>{children}</SessionProvider>
+        </QueryClientProvider>
+      </WagmiProvider>
+    </LocaleProvider>
   );
 }
