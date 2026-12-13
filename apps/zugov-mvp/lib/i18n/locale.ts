@@ -15,13 +15,6 @@ export function isLocale(value: unknown): value is Locale {
   return value === "tr" || value === "en";
 }
 
-/** Picks from an Accept-Language header. Anything that is not Turkish reads English. */
-export function localeFromAcceptLanguage(header: string | null | undefined): Locale {
-  if (!header) return DEFAULT_LOCALE;
-  const first = header.split(",")[0]?.trim().toLowerCase() ?? "";
-  return first.startsWith("tr") ? "tr" : DEFAULT_LOCALE;
-}
-
 /**
  * Which language a piece of text is written in.
  *

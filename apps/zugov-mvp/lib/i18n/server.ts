@@ -1,18 +1,18 @@
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
 import { copyFor, type Copy } from "../copy";
-import { LOCALE_COOKIE, isLocale, localeFromAcceptLanguage, type Locale } from "./locale";
+import { DEFAULT_LOCALE, LOCALE_COOKIE, isLocale, type Locale } from "./locale";
 
 /**
  * The reader's language, on the server.
  *
- * A choice made with the language switch is a cookie and wins. Without one the
- * browser's own Accept-Language decides, so a Turkish reader lands on Turkish
- * the first time without being asked.
+ * English unless the reader has picked Turkish with the language switch, which
+ * is remembered in a cookie. The browser's own language is deliberately not
+ * consulted: the site opens the same way for everyone, and a shared link shows
+ * the recipient what the sender saw.
  */
 export async function getLocale(): Promise<Locale> {
   const chosen = (await cookies()).get(LOCALE_COOKIE)?.value;
-  if (isLocale(chosen)) return chosen;
-  return localeFromAcceptLanguage((await headers()).get("accept-language"));
+  return isLocale(chosen) ? chosen : DEFAULT_LOCALE;
 }
 
 export async function getCopy(): Promise<{ locale: Locale; copy: Copy }> {

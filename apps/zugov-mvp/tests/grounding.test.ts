@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectTextLocale, localeFromAcceptLanguage } from "../lib/i18n/locale";
+import { DEFAULT_LOCALE, detectTextLocale } from "../lib/i18n/locale";
 import { copyFor } from "../lib/copy";
 import { toParts, toPassages, PART_TARGET_CHARS } from "../lib/llm/passages";
 import { extractPoints, verifyNotes, wordWeights } from "../lib/llm/summary-core";
@@ -29,10 +29,8 @@ describe("language detection", () => {
     expect(detectTextLocale("Bu karar bir yil icin gecerli olacak ve her uye icin baglayici")).toBe("tr");
   });
 
-  it("reads the browser's own language on a first visit", () => {
-    expect(localeFromAcceptLanguage("tr-TR,tr;q=0.9,en;q=0.8")).toBe("tr");
-    expect(localeFromAcceptLanguage("en-GB,en;q=0.9,tr;q=0.5")).toBe("en");
-    expect(localeFromAcceptLanguage(null)).toBe("en");
+  it("opens in English unless the reader chose otherwise", () => {
+    expect(DEFAULT_LOCALE).toBe("en");
   });
 
   it("has every interface string in both languages", () => {
