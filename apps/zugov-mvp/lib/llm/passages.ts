@@ -30,7 +30,9 @@ export const MAX_DOCUMENT_CHARS = 300_000;
 
 export function splitSentences(text: string): string[] {
   return text
-    .split(/(?<=[.!?…])\s+(?=[\p{Lu}\p{N}"'(\[])|\n+/u)
+    // Western sentence ends need a space and a capital after them, so "3.5 GB"
+    // and "e.g. this" stay whole. Chinese sentence ends are unambiguous.
+    .split(/(?<=[.!?…])\s+(?=[\p{Lu}\p{N}"'(\[])|(?<=[。！？])|\n+/u)
     .map((sentence) => sentence.trim())
     .filter(Boolean);
 }

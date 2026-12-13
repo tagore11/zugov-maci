@@ -6,8 +6,8 @@ import type { MechanismId } from "../types";
  *
  * The mechanisms themselves stay arithmetic. English is the canonical form: a
  * receipt is always built in English, so its digest does not depend on which
- * language the person who downloaded it happened to be reading in. Turkish is a
- * rendering for the screen.
+ * language the person who downloaded it happened to be reading in. The other
+ * languages are renderings for the screen.
  */
 
 export interface MechanismText {
@@ -115,11 +115,132 @@ const TR: Record<MechanismId, MechanismText> = {
   },
 };
 
+
+const RU: Record<MechanismId, MechanismText> = {
+  approval: {
+    name: "Одобрение",
+    question: "Какие варианты вы готовы принять?",
+    when: "Когда можно принять сразу несколько вариантов.",
+  },
+  ranked: {
+    name: "Ранжирование",
+    question: "Расставьте варианты от самого желанного к наименее желанному.",
+    when: "Когда победитель один, а голоса могут разделиться.",
+  },
+  pairwise: {
+    name: "Попарное сравнение",
+    question: "Расставьте варианты по порядку. Затем каждый сравнивается с каждым, пара за парой.",
+    when: "Когда нужен вариант, который в прямом сравнении побеждает каждый из остальных.",
+  },
+  borda: {
+    name: "Баллы за место",
+    question: "Расставьте варианты по порядку. Чем выше место, тем больше баллов.",
+    when: "Когда второй выбор большинства должен иметь шанс обойти первый выбор, который раскалывает участников.",
+  },
+  score: {
+    name: "Оценки",
+    question: "Поставьте каждому варианту оценку от 0 до 10.",
+    when: "Когда нужно среднее мнение участников с учётом силы предпочтений.",
+  },
+  quadratic: {
+    name: "Вес",
+    question: "У вас 100 кредитов. Распределите их между вариантами, которые вам важны.",
+    when: "Когда для одних вопрос жизненно важен, а для других почти безразличен.",
+  },
+  correlation: {
+    name: "Мост",
+    question: "У вас 100 кредитов. Те, кто всегда голосует одинаково, вместе весят меньше.",
+    when: "Когда один блок может перевесить всех остальных, а вам нужна поддержка из разных групп.",
+  },
+  consent: {
+    name: "Согласие",
+    question: "С какими вариантами вы можете жить, а против каких возражаете?",
+    when: "Когда вы ищете исход, с которым смогут жить все.",
+  },
+  allocate: {
+    name: "Распределение",
+    question: "Как бы вы разделили ресурс между вариантами?",
+    when: "Когда делится бюджет или другой ресурс.",
+  },
+};
+
+const ZH: Record<MechanismId, MechanismText> = {
+  approval: {
+    name: "认可",
+    question: "哪些选项你可以接受？",
+    when: "可以同时接受多个选项时。",
+  },
+  ranked: {
+    name: "排序",
+    question: "把选项从最想要到最不想要依次排列。",
+    when: "只产生一个赢家，而选票可能分散时。",
+  },
+  pairwise: {
+    name: "两两对比",
+    question: "给选项排序。之后每个选项会与其他选项逐一对比。",
+    when: "想找出在一对一比较中胜过其他每个选项的那一个时。",
+  },
+  borda: {
+    name: "名次计分",
+    question: "给选项排序。名次越靠前，得分越高。",
+    when: "希望大家都能接受的第二选择有机会胜过让人分裂的第一选择时。",
+  },
+  score: {
+    name: "打分",
+    question: "给每个选项打 0 到 10 分。",
+    when: "想看到大家的平均意见，并把偏好的强弱也算进去时。",
+  },
+  quadratic: {
+    name: "加权",
+    question: "你有 100 个额度，把它们分配给你在意的选项。",
+    when: "对一些人至关重要、对另一些人无关紧要的事情。",
+  },
+  correlation: {
+    name: "搭桥",
+    question: "你有 100 个额度。总是一起投票的人，合起来的分量会减少。",
+    when: "一个集团可能压过其他所有人，而你想要来自不同群体的支持时。",
+  },
+  consent: {
+    name: "同意",
+    question: "哪些选项你可以接受，哪些你要反对？",
+    when: "想找到一个所有人都能接受的结果时。",
+  },
+  allocate: {
+    name: "分配",
+    question: "你会如何在各选项之间分配这份资源？",
+    when: "分配预算或资源时。",
+  },
+};
+
+const TEXT: Record<Locale, Record<MechanismId, MechanismText>> = { en: EN, tr: TR, zh: ZH, ru: RU };
+
 export function mechanismText(id: MechanismId, locale: Locale = "en"): MechanismText {
-  return (locale === "tr" ? TR : EN)[id];
+  return TEXT[locale][id];
 }
 
-/** Units arrive from a tally in English. This is how they read on a Turkish screen. */
+/** Units arrive from a tally in English. This is how they read in the other languages. */
+const UNITS_RU: Record<string, string> = {
+  approvals: "одобр.",
+  votes: "голос.",
+  "pairs won": "выигранных пар",
+  points: "балл.",
+  "average score": "средняя оценка",
+  "weighted votes": "взвешенных голосов",
+  consent: "согласие",
+  "matched share": "согласованная доля",
+};
+
+const UNITS_ZH: Record<string, string> = {
+  approvals: "票认可",
+  votes: "票",
+  "pairs won": "场对比获胜",
+  points: "分",
+  "average score": "平均分",
+  "weighted votes": "加权票",
+  consent: "同意",
+  "matched share": "匹配份额",
+};
+
 const UNITS_TR: Record<string, string> = {
   approvals: "onay",
   votes: "oy",
@@ -132,7 +253,9 @@ const UNITS_TR: Record<string, string> = {
 };
 
 export function unitText(unit: string, locale: Locale = "en"): string {
-  return locale === "tr" ? (UNITS_TR[unit] ?? unit) : unit;
+  if (locale === "en") return unit;
+  const table = locale === "tr" ? UNITS_TR : locale === "ru" ? UNITS_RU : UNITS_ZH;
+  return table[unit] ?? unit;
 }
 
 /**
@@ -255,6 +378,87 @@ const LINES_TR: MechanismLines = {
   allocateNote: "Sonuç bir bölüşüm önerisidir.",
 };
 
+
+const LINES_RU: MechanismLines = {
+  approvalNone: "Вы не одобряете ни один вариант. Ваш голос не входит в подсчёт.",
+  approvalList: (labels) => `Вы одобряете: ${labels}.`,
+  approvalEqual: "Между одобренными вариантами нет порядка, все они считаются одинаково.",
+  rankedNone: "В ваш порядок не попал ни один вариант.",
+  rankedOrder: (named) => `Ваш порядок: ${named}`,
+  rankedTransfer: "Если ваш первый выбор выбывает, голос переходит к следующему. Он не пропадает.",
+  rankedNoVotes: "Действительных голосов не осталось.",
+  rankedMajority: (label, remaining) =>
+    `Вариант «${label}» набрал абсолютное большинство. Оставалось вариантов: ${remaining}.`,
+  rankedEliminated: (label) => `Вариант «${label}» выбыл, его голоса перешли к следующим предпочтениям.`,
+  pairwiseOrder: (named) => `Ваш порядок: ${named}`,
+  pairwiseHow: "Каждый вариант сравнивается с каждым. В каждой паре ваш голос получает тот, кого вы поставили выше.",
+  pairwiseBeatsAll: (label) => `Вариант «${label}» побеждает все остальные в прямом сравнении.`,
+  pairwiseCycle:
+    "Ни один вариант не побеждает все остальные. Предпочтения образуют круг, поэтому сравнивается число выигранных пар.",
+  bordaOrder: (named) => `Ваш порядок: ${named}`,
+  bordaHow: (top) => `Баллов за первое место: ${top}. Каждое место ниже даёт на один балл меньше.`,
+  scoreLine: (label, score) => `${label}: ${score} из 10`,
+  scoreHow: "Результат равен средней оценке всех проголосовавших.",
+  scoreNone: "Вы поставили всем вариантам среднюю оценку. Ваш голос не сдвигает ни один вариант.",
+  quadraticNone: "Вы не вложили кредиты ни в один вариант.",
+  quadraticLine: (label, credits, inSupport, votes) =>
+    `${label}: кредитов ${credits}, ${inSupport ? "в поддержку" : "против"} -> голосов ${votes.replace(".", ",")}`,
+  quadraticHow: "Вдвое больше кредитов дают только в 1,41 раза больше голосов. Сильное предпочтение стоит дорого.",
+  correlationHow:
+    "Кредиты превращаются в голоса так же, как в правиле «Вес». Затем чем больше ваш бюллетень похож на чужие, тем меньше весит каждый из этих похожих бюллетеней.",
+  correlationDiscount: (share) =>
+    `Бюллетени, которые двигались вместе, в среднем учтены на ${share}% от обычного веса.`,
+  correlationNoDiscount: "Никакие два бюллетеня не совпали настолько, чтобы их вес уменьшился.",
+  consentTolerable: (labels) => `Вы можете жить с вариантами: ${labels}.`,
+  consentObjections: (labels) => `Вы возражаете против: ${labels}.`,
+  consentRecorded: "Ваше возражение само по себе не отменяет результат, но оно записано и остаётся видимым.",
+  consentNone: "Вы не высказались ни по одному варианту.",
+  consentSplit: "Согласие разделилось поровну, ни один вариант не выделился.",
+  allocateNone: "Вы не отдали долю ни одному варианту.",
+  allocateLine: (label, percent) => `${label}: ${percent}%`,
+  allocateHow: "Когда многие дают понемногу одному варианту, это весит больше, чем когда один даёт много.",
+  allocateNote: "Результат представляет собой предлагаемое распределение, а не одного победителя.",
+};
+
+const LINES_ZH: MechanismLines = {
+  approvalNone: "你没有认可任何选项，你的投票不进入计票。",
+  approvalList: (labels) => `你认可的选项：${labels}。`,
+  approvalEqual: "你认可的选项之间不分先后，全部同等计算。",
+  rankedNone: "没有任何选项进入你的排序。",
+  rankedOrder: (named) => `你的排序：${named}`,
+  rankedTransfer: "如果你的第一选择被淘汰，你的票会转给下一个选择，不会浪费。",
+  rankedNoVotes: "已没有有效选票。",
+  rankedMajority: (label, remaining) => `“${label}”在剩余的 ${remaining} 个选项中获得了绝对多数。`,
+  rankedEliminated: (label) => `“${label}”被淘汰，它的选票转给了下一顺位的选择。`,
+  pairwiseOrder: (named) => `你的排序：${named}`,
+  pairwiseHow: "每个选项都会与其他选项逐一对比。在每一对中，你的票投给你排得更靠前的那个。",
+  pairwiseBeatsAll: (label) => `“${label}”在一对一比较中胜过其他所有选项。`,
+  pairwiseCycle: "没有哪个选项能胜过其他所有选项。偏好形成了循环，因此改为比较各选项赢得的对比场数。",
+  bordaOrder: (named) => `你的排序：${named}`,
+  bordaHow: (top) => `第一名得 ${top} 分，往下每一名少一分。`,
+  scoreLine: (label, score) => `${label}：${score} 分（满分 10 分）`,
+  scoreHow: "结果是所有投票者打分的平均值。",
+  scoreNone: "你给所有选项都打了中间分，你的投票不会让任何选项上升或下降。",
+  quadraticNone: "你没有把额度投给任何选项。",
+  quadraticLine: (label, credits, inSupport, votes) =>
+    `${label}：${credits} 个额度，${inSupport ? "支持" : "反对"} -> ${votes} 票`,
+  quadraticHow: "额度翻倍，票数只增加到 1.41 倍。强烈的偏好代价更高。",
+  correlationHow: "额度先按“加权”规则换算成票数。然后，你的选票与别人的选票越相似，这些相似选票中每一张的分量就越小。",
+  correlationDiscount: (share) => `一起行动的选票平均按原有分量的 ${share}% 计算。`,
+  correlationNoDiscount: "没有任何两张选票相似到需要减少分量。",
+  consentTolerable: (labels) => `你可以接受的选项：${labels}。`,
+  consentObjections: (labels) => `你反对的选项：${labels}。`,
+  consentRecorded: "你的反对本身不会让结果作废，但它会被记录下来并一直可见。",
+  consentNone: "你没有对任何选项表态。",
+  consentSplit: "同意的人数持平，没有哪个选项胜出。",
+  allocateNone: "你没有给任何选项分配份额。",
+  allocateLine: (label, percent) => `${label}：${percent}%`,
+  allocateHow: "许多人各给一点，比一个人给很多分量更重。",
+  allocateNote: "结果是一份分配方案，并不产生单一的赢家。",
+};
+
+const LINES: Record<Locale, MechanismLines> = { en: LINES_EN, tr: LINES_TR, zh: LINES_ZH, ru: LINES_RU };
+
 export function mechanismLines(locale: Locale = "en"): MechanismLines {
-  return locale === "tr" ? LINES_TR : LINES_EN;
+  return LINES[locale];
 }

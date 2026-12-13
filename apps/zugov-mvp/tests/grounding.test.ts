@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LOCALE, detectTextLocale } from "../lib/i18n/locale";
+import { DEFAULT_LOCALE, LOCALES, detectTextLocale } from "../lib/i18n/locale";
 import { copyFor } from "../lib/copy";
 import { toParts, toPassages, PART_TARGET_CHARS } from "../lib/llm/passages";
 import { extractPoints, verifyNotes, wordWeights } from "../lib/llm/summary-core";
@@ -40,7 +40,21 @@ describe("language detection", () => {
         : value && typeof value === "object"
           ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, shape(inner)]))
           : typeof value;
-    expect(shape(copyFor("tr"))).toEqual(shape(copyFor("en")));
+    for (const locale of LOCALES) {
+      expect(shape(copyFor(locale)), locale).toEqual(shape(copyFor("en")));
+    }
+  });
+
+  it("tells Russian and Chinese by their script", () => {
+    expect(detectTextLocale("Крыша общей мастерской этой зимой дважды протекла.")).toBe("ru");
+    expect(detectTextLocale("公共工坊的屋顶今年冬天漏了两次水。")).toBe("zh");
+  });
+
+  it("asks the model to answer in the reader's language", () => {
+    expect(languageFor("ru").prompts.summarySystemPrompt(3)).toContain("in Russian");
+    expect(languageFor("zh").prompts.summarySystemPrompt(3)).toContain("in Simplified Chinese");
+    expect(languageFor("ru").prompts.auditQuestionSystemPrompt("q", ["e"])).toContain("Write in Russian");
+    expect(languageFor("en").prompts.summarySystemPrompt(3)).toContain("in English");
   });
 });
 
@@ -128,6 +142,40 @@ describe("a summary line has to be in the text", () => {
     for (const junk of [null, "text", 7, {}, { notes: "no" }, { notes: [null, 3, { text: 5 }] }, { points: [{}] }]) {
       expect(verifyNotes(junk, part).points).toEqual([]);
     }
+  });
+
+  it("matches a Chinese quote character by character", () => {
+    const passages = [{ n: 1, text: "公共工坊的屋顶今年冬天漏了两次水。维修最低报价为180000里拉，董事会要求在3月15日前完工。" }];
+    const kept = verifyNotes(
+      { notes: [{ text: "董事会要求维修工程在3月15日之前完成。", source: 1, quote: "董事会要求在3月15日前完工" }] },
+      passages,
+    );
+    expect(kept.points).toHaveLength(1);
+    expect(kept.points[0].evidence).toContain("董事会要求在3月15日前完工");
+
+    const invented = verifyNotes(
+      { notes: [{ text: "承包商承诺提供二十年的免费保修服务。", source: 1, quote: "承包商承诺二十年免费保修" }] },
+      passages,
+    );
+    expect(invented.points).toHaveLength(0);
+    expect(invented.dropped).toBe(1);
+  });
+
+  it("finds a Russian option in a Russian rationale whatever case it is in", async () => {
+    const report = await groundProposal(
+      {
+        decisionId: "k2",
+        title: "Куда направить бюджет?",
+        body: "Крышу мастерской нужно починить этой зимой. О втором варианте ничего не написано.",
+        options: [
+          { id: "s1", label: "Мастерская" },
+          { id: "s2", label: "Кухня" },
+        ],
+      },
+      "ru",
+    );
+    expect(report.tradeoffs.s1).toContain("мастерской");
+    expect(report.crux).toContain("Кухня");
   });
 
   it("keeps Turkish dotted and dotless i apart when matching", () => {

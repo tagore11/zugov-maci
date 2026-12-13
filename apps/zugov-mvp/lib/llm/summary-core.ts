@@ -59,7 +59,7 @@ export function verifyNotes(raw: unknown, part: Passage[]): VerifiedPart {
     const quote = typeof note.quote === "string" ? note.quote.trim() : "";
     const source = Number(note.source);
 
-    if (text.split(/\s+/).length < 5 || !numbersGrounded(text, partDigits)) {
+    if (!longEnough(text) || !numbersGrounded(text, partDigits)) {
       dropped += 1;
       continue;
     }
@@ -148,13 +148,33 @@ function digitsOf(text: string): string {
   return text.replace(/[.,\s]/g, "");
 }
 
-/** Case and punctuation folded away, Turkish dotted and dotless i kept apart. */
+/**
+ * Case and punctuation folded away, Turkish dotted and dotless i kept apart.
+ *
+ * Chinese has no spaces, so each Chinese character is set apart as its own
+ * token. A quote of eight characters is then eight tokens to match in order,
+ * the same way eight English words would be, and the rules about how many
+ * words a quote needs apply to it unchanged.
+ */
 export function normalise(text: string): string {
   return text
     .normalize("NFKC")
     .toLocaleLowerCase("tr")
+    .replace(/\p{Script=Han}/gu, " $& ")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
+}
+
+/** A token worth counting: a Chinese character, or a word long enough to carry meaning. */
+function carriesMeaning(token: string): boolean {
+  return /^\p{Script=Han}$/u.test(token) || token.length > 3;
+}
+
+/** A note has to be a sentence. Five words, or for Chinese ten characters. */
+function longEnough(text: string): boolean {
+  const tokens = normalise(text).split(" ").filter(Boolean);
+  const han = tokens.filter((token) => /^\p{Script=Han}$/u.test(token)).length;
+  return han > tokens.length / 2 ? tokens.length >= 10 : tokens.length >= 5;
 }
 
 /**
@@ -174,7 +194,7 @@ export function extractPoints(part: Passage[], documentWeights: Map<string, numb
   for (const passage of part) {
     for (const sentence of splitSentences(passage.text)) {
       order += 1;
-      const words = normalise(sentence).split(" ").filter((word) => word.length > 3);
+      const words = normalise(sentence).split(" ").filter(carriesMeaning);
       if (words.length < 6 || sentence.length > 420) continue;
       const weight = words.reduce((acc, word) => acc + (documentWeights.get(word) ?? 0), 0);
       const figures = /\d/.test(sentence) ? 1.25 : 1;
@@ -198,7 +218,7 @@ export function wordWeights(passages: Passage[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const passage of passages) {
     for (const word of normalise(passage.text).split(" ")) {
-      if (word.length <= 3 || COMMON.has(word)) continue;
+      if (!carriesMeaning(word) || COMMON.has(word)) continue;
       counts.set(word, (counts.get(word) ?? 0) + 1);
     }
   }

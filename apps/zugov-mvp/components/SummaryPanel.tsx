@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useCopy, useLocale } from "@/lib/i18n/client";
+import type { Locale } from "@/lib/i18n/locale";
 import { languageFor } from "@/lib/llm/lang";
 import type { Passage } from "@/lib/llm/passages";
 import { MAX_NOTES_PER_PART, verifyNotes, type SummaryPoint } from "@/lib/llm/summary-core";
@@ -257,7 +258,7 @@ async function readOnDevice(
   base: string,
   part: number,
   model: BrowserModel,
-  locale: "tr" | "en",
+  locale: Locale,
 ): Promise<PartResult> {
   const response = await fetch(`${base}/parts/${part}`);
   if (!response.ok) throw new Error(`part ${response.status}`);

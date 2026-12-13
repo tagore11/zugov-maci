@@ -3,6 +3,7 @@ import { analyseSensitivity, decide } from "../lib/core/decide";
 import { MECHANISM_ORDER, correlationWeights, getMechanism, mechanismText } from "../lib/core/mechanisms";
 import { buildReceipt, verifyReceipt } from "../lib/core/receipt";
 import type { Option, PreferenceVector, Stance } from "../lib/core/types";
+import { LOCALES } from "../lib/i18n/locale";
 
 const A: Option = { id: "a", label: "Workshop" };
 const B: Option = { id: "b", label: "Kitchen" };
@@ -24,13 +25,14 @@ describe("the nine counting rules", () => {
   it("has text in both languages for every rule", () => {
     expect(MECHANISM_ORDER).toHaveLength(9);
     for (const id of MECHANISM_ORDER) {
-      for (const locale of ["en", "tr"] as const) {
+      for (const locale of LOCALES) {
         const text = mechanismText(id, locale);
-        expect(text.name.length).toBeGreaterThan(2);
-        expect(text.question.length).toBeGreaterThan(10);
-        expect(text.when.length).toBeGreaterThan(10);
+        expect(text.name.length).toBeGreaterThan(1);
+        expect(text.question.length).toBeGreaterThan(8);
+        expect(text.when.length).toBeGreaterThan(8);
       }
-      expect(mechanismText(id, "tr").name).not.toBe(mechanismText(id, "en").name);
+      const names = new Set(LOCALES.map((locale) => mechanismText(id, locale).name));
+      expect(names.size).toBe(LOCALES.length);
     }
   });
 
@@ -43,9 +45,12 @@ describe("the nine counting rules", () => {
     ];
     for (const id of MECHANISM_ORDER) {
       const english = decide(room, OPTIONS, id);
-      const turkish = decide(room, OPTIONS, id, "tr");
-      expect(turkish.winnerId).toBe(english.winnerId);
-      expect(turkish.scores).toEqual(english.scores);
+      for (const locale of LOCALES) {
+        const localised = decide(room, OPTIONS, id, locale);
+        expect(localised.winnerId).toBe(english.winnerId);
+        expect(localised.scores).toEqual(english.scores);
+        expect(localised.notes.length).toBe(english.notes.length);
+      }
     }
   });
 
@@ -53,7 +58,7 @@ describe("the nine counting rules", () => {
     const one = voter("1", { a: 1, b: 0, c: -1 }, "a");
     for (const id of MECHANISM_ORDER) {
       const mechanism = getMechanism(id);
-      for (const locale of ["en", "tr"] as const) {
+      for (const locale of LOCALES) {
         const lines = mechanism.explain(mechanism.project(one, OPTIONS), OPTIONS, locale);
         expect(lines.length).toBeGreaterThan(0);
         expect(lines.every((line: string) => line.trim().length > 0)).toBe(true);

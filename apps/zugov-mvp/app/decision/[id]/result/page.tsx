@@ -7,6 +7,7 @@ import { MECHANISM_ORDER, labelOf, mechanismText, unitText } from "@/lib/core/me
 import { Hint, Panel, Title } from "@/components/ui";
 import { buildReceipt } from "@/lib/core/receipt";
 import { getCopy } from "@/lib/i18n/server";
+import { LOCALE_TAGS } from "@/lib/i18n/locale";
 
 export const dynamic = "force-dynamic";
 
@@ -92,7 +93,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
                     {labelOf(decision.options, score.optionId)}
                   </span>
                   <span className="font-mono text-[12px] tabular-nums text-ink-faint">
-                    {score.score.toLocaleString(locale === "tr" ? "tr-TR" : "en-US", { maximumFractionDigits: 1 })}{" "}
+                    {score.score.toLocaleString(LOCALE_TAGS[locale], { maximumFractionDigits: 1 })}{" "}
                     {unitText(score.unit, locale)}
                   </span>
                 </div>

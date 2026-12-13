@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { LOCALES, type Locale } from "@/lib/i18n/locale";
 import { rememberLocale, useCopy, useLocale } from "@/lib/i18n/client";
 
-const LANGUAGE_NAMES: Record<Locale, string> = { tr: "Türkçe", en: "English" };
+const LANGUAGE_NAMES: Record<Locale, string> = { en: "English", tr: "Türkçe", zh: "中文", ru: "Русский" };
 
 /**
  * The strip at the top of every page: where you are, and what language you are
@@ -23,7 +23,7 @@ export function SiteHeader() {
         <Link href="/" className="tap font-mono text-[13px] font-medium tracking-[0.08em]">
           {copy.app.title}
         </Link>
-        <nav aria-label={copy.app.language} className="flex items-center gap-4">
+        <nav aria-label={copy.app.language} className="flex flex-wrap items-center gap-x-4 gap-y-1">
           {LOCALES.map((option) => (
             <button
               key={option}
